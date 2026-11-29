@@ -16,11 +16,16 @@
  *    ทั้งสองสถานะสวิตช์, ตำแหน่งสวิตช์/รางแนวตั้ง/เช็กพอยต์ และเตือนเหรียญที่เป็นทางลัดของ Mew
  *
  * ตรวจเฉพาะบางสเตจ/ตัวละครได้ เช่น  node tools/check-level.js forest mew aclaire
+ *
+ * รันงานจำลองหลายตัวพร้อมกัน (worker_threads) ค่าเริ่ม = จำนวนแกน CPU ผลที่พิมพ์เรียงเหมือนรันทีละงาน
+ *   --jobs=N (หรือ CQ_CHECK_JOBS=N) กำหนดจำนวน worker, --serial = รันทีละงานในโปรเซสเดียว
+ * กฎ 5 (เตือนทางลัด Mew) จำลองเฉพาะเมื่อเลือก Mew (ไม่ระบุตัวละครเลย = รวม Mew) — เช่น `haunted bobo` ข้ามกฎ 5
  */
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const os = require('os');
 const { reach } = require('./lib/reach.js');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -42,7 +47,14 @@ let failed = false;
 function fail(msg) { failed = true; console.log('  ✗ ' + msg); }
 const OUT = { fail: fail, warn: function (msg) { console.log(msg); }, log: function (msg) { console.log(msg); } };
 
-const args = require.main === module ? process.argv.slice(2) : []; // ถูก require (เทสต์) = ไม่อ่าน argv
+const rawArgs = require.main === module ? process.argv.slice(2) : []; // ถูก require (เทสต์) = ไม่อ่าน argv
+let jobsOption = process.env.CQ_CHECK_JOBS ? parseInt(process.env.CQ_CHECK_JOBS, 10) : 0;
+const args = rawArgs.filter(function (a) {
+  const m = /^--jobs=(\d+)$/.exec(a);
+  if (m) { jobsOption = parseInt(m[1], 10); return false; }
+  if (a === '--serial') { jobsOption = 1; return false; }
+  return true;
+});
 const isStage = function (a) { return CQ.STAGES.some(function (s) { return s.id === a; }); };
 const isChar = function (a) { return CQ.CHARACTERS.some(function (c) { return c.id === a; }); };
 args.forEach(function (a) {
@@ -57,12 +69,21 @@ const stages = CQ.STAGES.filter(function (s) { return !wantStages.length || want
 const chars = CQ.CHARACTERS.filter(function (c) { return !wantChars.length || wantChars.indexOf(c.id) >= 0; });
 
 
-function checkStage(stage) {
-  const label = 'สเตจ ' + stage.no + ' ' + stage.name;
-  console.log('── ' + label + ' ──');
-  const lv = CQ.parseLevel(stage.sections, { staticPlatforms: true });
+const stageLabel = function (stage) { return 'สเตจ ' + stage.no + ' ' + stage.name; };
+
+/**
+ * ส่วนเบาของสเตจ (โครงสร้างด่าน) พิมพ์ผ่าน out แล้วคืนรายการงานจำลองหนัก ๆ ที่แยกรันได้
+ *   คืน { lv, jobs, after } — jobs = descriptor ที่ส่งเข้า runJob() ได้ (serialize ข้าม worker ได้),
+ *   after(out) = ส่วนท้ายที่เหลือ (ทดลองสุ่มรายวัน) รันหลังงานจำลองทั้งหมดของสเตจ
+ */
+function stagePrep(stage, out) {
+  const label = stageLabel(stage);
+  const fail = out.fail;
+  out.log('── ' + label + ' ──');
+  const ctx = stageContext(stage.id);
+  const lv = ctx.lv;
   const spikes = lv.tiles.filter(function (t) { return t === CQ.TILE.SPIKE; }).length;
-  console.log('ด่านขนาด ' + lv.w + ' x ' + lv.h + ' ช่อง (' + lv.w * T + ' px) | หนาม ' + spikes + ' ช่อง | ศัตรู ' +
+  out.log('ด่านขนาด ' + lv.w + ' x ' + lv.h + ' ช่อง (' + lv.w * T + ' px) | หนาม ' + spikes + ' ช่อง | ศัตรู ' +
     Object.keys(ENEMY_NAME).map(function (k) {
       return ENEMY_NAME[k] + ' ' + lv.enemies.filter(function (e) { return e.kind === k; }).length;
     }).join(', ') + ' | เช็กพอยต์ ' + lv.checkpoints.length);
@@ -96,23 +117,29 @@ function checkStage(stage) {
 
   if (stage.fixedCoins) {
     // วางเหรียญ/ไอเทมตายตัวทั้งหมด ไม่มีการสุ่มรายวัน
-    console.log('เหรียญตายตัว ' + lv.coins.length + ' | ไอเทม ' + lv.items.map(function (it) { return it.type; }).join(', ') +
+    out.log('เหรียญตายตัว ' + lv.coins.length + ' | ไอเทม ' + lv.items.map(function (it) { return it.type; }).join(', ') +
       ' | สวิตช์ ' + lv.switches.length + ' | ห้อง ' + lv.rooms.length + ' | เป้าหมาย: เก็บครบทุกเหรียญ');
-    checkFixed(lv, label, chars, OUT);
-    return;
+    fixedCounts(lv, label, out);
+    fixedLayout(lv, label, out);
+    return { lv: lv, jobs: planFixedReach(lv, label, chars).concat(planShortcuts(lv, label, chars)), after: function () {} };
   }
 
-  const pool = Spawn.buildPool(lv);
+  const pool = ctx.pool;
   const items = Spawn.itemsFor(stage);
   const nNormal = Spawn.coinsFor(stage, 'normal'), nTimed = Spawn.coinsFor(stage, 'timed');
   const bossCoins = stage.bossCoins || 0;
   const totalCoins = lv.coins.length + nNormal + bossCoins;
-  console.log('จุดที่สุ่มวางได้: ' + pool.length + ' จุด | เหรียญในฉาก ' + totalCoins + ' (ตายตัว ' + lv.coins.length +
+  out.log('จุดที่สุ่มวางได้: ' + pool.length + ' จุด | เหรียญในฉาก ' + totalCoins + ' (ตายตัว ' + lv.coins.length +
     (bossCoins ? ', จากบอส ' + bossCoins : '') + ') | ไอเทม ' + items.join(', ') + (stage.hp ? ' | พลังชีวิต ' + stage.hp : '') + ' | เป้าหมาย: เก็บครบทุกเหรียญ');
   if (pool.length < (nNormal + items.length) * 2) fail('จุดที่สุ่มวางได้น้อยเกินไป');
   if (pool.length < (nTimed + items.length) * 2) fail('จุดที่สุ่มวางได้น้อยเกินไปสำหรับโหมดจับเวลา');
 
-  // เป้าหมายที่ต้องเข้าถึงได้: เหรียญตายตัว + ทุกจุดใน spawn pool (+ จุดที่เหรียญจากบอสอาจตก)
+  const jobs = chars.map(function (ch) { return { kind: 'pool', charId: ch.id, weight: lv.w * 3 }; });
+  return { lv: lv, jobs: jobs, after: function (o) { checkDaily(lv, pool, stage, o); } };
+}
+
+/** เป้าหมายที่ต้องเข้าถึงได้: เหรียญตายตัว + ทุกจุดใน spawn pool (+ จุดที่เหรียญจากบอสอาจตก) */
+function poolTargets(lv, pool) {
   const targets = lv.coins.map(function (c) { return { tx: c.tx, ty: c.ty, what: 'เหรียญตายตัว' }; })
     .concat(pool.map(function (s) { return { tx: s.tx, ty: s.ty, what: 'จุดสุ่ม' }; }));
   if (lv.boss) {
@@ -120,8 +147,7 @@ function checkStage(stage) {
       for (let ty = lv.boss.ty - 1; ty <= lv.boss.ty; ty++) targets.push({ tx: tx, ty: ty, what: 'จุดเหรียญจากบอส' });
     }
   }
-  chars.forEach(function (ch) { checkReach(lv, ch, targets, label); });
-  checkDaily(lv, pool, stage);
+  return targets;
 }
 
 // ── BFS (tools/lib/reach.js) ─────────────────────────────────────
@@ -132,9 +158,9 @@ function checkStage(stage) {
 function checkReach(lv, ch, targets, label, opts, out) {
   out = out || OUT;
   const t0 = Date.now();
-  const r = reach(CQ, lv, ch, targets, opts || {});
+  const r = reach(CQ, lv, ch, targets, Object.assign({ stopWhenAll: true }, opts));
   const tag = '[' + label + ' / ' + ch.name + '] ';
-  out.log(tag + 'จำลองการเล่น: ' + r.standing + ' ตำแหน่งยืน, ' + ((Date.now() - t0) / 1000).toFixed(1) + ' วินาที');
+  out.log(tag + 'จำลองการเล่น: ' + r.standing + ' ตำแหน่งยืน' + (r.early ? ' (หยุดเมื่อเก็บครบ)' : '') + ', ' + ((Date.now() - t0) / 1000).toFixed(1) + ' วินาที');
   const missed = [];
   targets.forEach(function (t, i) {
     if (r.got.has(i)) return;
@@ -162,7 +188,7 @@ function checkFixed(lv, label, chars, out) {
   fixedCounts(lv, label, out);
   fixedLayout(lv, label, out);
   fixedReach(lv, label, chars, out);
-  mewShortcuts(lv, out);
+  planShortcuts(lv, label, chars).forEach(function (job) { runJob(job, { lv: lv, label: label }, out); });
 }
 
 const inRoom = function (room) { return function (t) { return t.tx >= room.tx0 && t.tx <= room.tx1; }; };
@@ -217,32 +243,34 @@ const fixedTargets = function (lv) {
     .concat(lv.items.map(function (it) { return { tx: it.tx, ty: it.ty, what: 'ไอเทม ' + it.type }; }));
 };
 
-/** กฎ 1 และกฎ 3 */
-function fixedReach(lv, label, chars, out) {
-  const targets = fixedTargets(lv);
-
-  // กฎ 1: ทุกเหรียญ/ไอเทมเข้าถึงได้จากจุดเริ่ม สถานะม่วง
-  chars.forEach(function (ch) {
-    checkReach(lv, ch, targets, label + ' จากจุดเริ่ม (' + SW_NAME.purple + ')', { sw: 'purple' }, out);
-  });
-
-  // กฎ 3: แต่ละห้องเข้าถึงได้จากเช็กพอยต์ของห้อง (ห้อง 0 = จุดเริ่ม สถานะม่วงเท่านั้น)
+/**
+ * งานจำลองของกฎ 1 และกฎ 3 (ลำดับเดียวกับที่พิมพ์ผลเสมอ)
+ *   กฎ 1: ทุกเหรียญ/ไอเทมเข้าถึงได้จากจุดเริ่ม สถานะม่วง
+ *   กฎ 3: แต่ละห้องเข้าถึงได้จากเช็กพอยต์ของห้อง (ห้อง 0 = จุดเริ่ม สถานะม่วงเท่านั้น)
+ */
+function planFixedReach(lv, label, chars) {
+  const jobs = [];
+  chars.forEach(function (ch) { jobs.push({ kind: 'fixed1', charId: ch.id, weight: lv.w * 1.2 }); });
   lv.rooms.forEach(function (room, k) {
-    const tg = targets.filter(inRoom(room));
+    const weight = (room.tx1 - room.tx0 + 1) * 1.5;
     if (k === 0) {
-      chars.forEach(function (ch) {
-        checkReach(lv, ch, tg, label + ' ห้อง 0 จากจุดเริ่ม (' + SW_NAME.purple + ')', { sw: 'purple', bounds: room }, out);
-      });
+      chars.forEach(function (ch) { jobs.push({ kind: 'fixed3', charId: ch.id, room: 0, sw: 'purple', weight: weight }); });
       return;
     }
-    const cp = lv.checkpoints.filter(inRoom(room))[0];
-    if (!cp) { out.fail(label + ': ห้อง ' + k + ' (คอลัมน์ ' + room.tx0 + '-' + room.tx1 + ') ไม่มีเช็กพอยต์ C'); return; }
+    if (!lv.checkpoints.filter(inRoom(room))[0]) {
+      jobs.push({ kind: 'fail', msg: label + ': ห้อง ' + k + ' (คอลัมน์ ' + room.tx0 + '-' + room.tx1 + ') ไม่มีเช็กพอยต์ C', weight: 0 });
+      return;
+    }
     ['purple', 'orange'].forEach(function (sw) {
-      chars.forEach(function (ch) {
-        checkReach(lv, ch, tg, label + ' ห้อง ' + k + ' จากเช็กพอยต์ (' + SW_NAME[sw] + ')', { start: cp, sw: sw, bounds: room }, out);
-      });
+      chars.forEach(function (ch) { jobs.push({ kind: 'fixed3', charId: ch.id, room: k, sw: sw, weight: weight }); });
     });
   });
+  return jobs;
+}
+
+/** กฎ 1 และกฎ 3 */
+function fixedReach(lv, label, chars, out) {
+  planFixedReach(lv, label, chars).forEach(function (job) { runJob(job, { lv: lv, label: label }, out); });
 }
 
 /**
@@ -252,34 +280,115 @@ function fixedReach(lv, label, chars, out) {
  *   ห้องที่ไม่มีเช็กพอยต์ข้ามไป (กฎ 3 fail ให้แล้ว); เหรียญเดียวกันเตือนครั้งเดียวพร้อมบอกสถานะที่เจอ
  */
 function mewShortcuts(lv, out) {
+  lv.rooms.forEach(function (room, k) { mewShortcutRoom(lv, k, out); });
+}
+
+/** กฎ 5 ของห้องเดียว (งานย่อยที่แยกรันได้) */
+function mewShortcutRoom(lv, k, out) {
   const bobo = CQ.CHARACTERS.find(function (c) { return c.id === 'bobo'; });
   const mew = CQ.CHARACTERS.find(function (c) { return c.id === 'mew'; });
   // ด่านที่ไม่มีบล็อกสี/สวิตช์เลย สถานะม่วงกับส้มให้ผลเหมือนกัน จำลองครั้งเดียวแล้วนับเป็นทั้งสองสี (เทสต์เร็วขึ้น)
   const colorless = !lv.switches.length && !lv.tiles.some(function (t) { return t === CQ.TILE.PURPLE || t === CQ.TILE.ORANGE; });
   const SW_STATES = colorless ? ['purple'] : ['purple', 'orange'];
-  lv.rooms.forEach(function (room, k) {
-    const from = k === 0 ? lv.start : lv.checkpoints.filter(inRoom(room))[0];
-    if (!from) return;
-    const coins = lv.coins.filter(inRoom(room)).map(function (c) { return { tx: c.tx, ty: c.ty }; });
-    if (!coins.length) return;
-    const states = coins.map(function () { return []; });
-    SW_STATES.forEach(function (sw) {
-      const base = { start: from, sw: sw, toggles: false, bounds: room };
-      const gotMew = reach(CQ, lv, mew, coins, Object.assign({ airJumps: true, ledgeFloat: true }, base)).got;
-      if (!gotMew.size) return; // Mew ไม่ได้เหรียญไหนเลย = ไม่มีทางลัด ไม่ต้องจำลอง Bobo
-      const gotBobo = reach(CQ, lv, bobo, coins, base).got;
-      coins.forEach(function (c, i) {
-        if (gotMew.has(i) && !gotBobo.has(i)) states[i].push.apply(states[i], colorless ? [SW_NAME.purple, SW_NAME.orange] : [SW_NAME[sw]]);
-      });
-    });
+  const room = lv.rooms[k];
+  const from = k === 0 ? lv.start : lv.checkpoints.filter(inRoom(room))[0];
+  if (!from) return;
+  const coins = lv.coins.filter(inRoom(room)).map(function (c) { return { tx: c.tx, ty: c.ty }; });
+  if (!coins.length) return;
+  const states = coins.map(function () { return []; });
+  SW_STATES.forEach(function (sw) {
+    // stopWhenAll: ได้ครบทุกเหรียญแล้ว got ก็ครบเท่ากับรันจนหมด (ผลเหมือนกัน เร็วขึ้น)
+    const base = { start: from, sw: sw, toggles: false, bounds: room, stopWhenAll: true };
+    const gotMew = reach(CQ, lv, mew, coins, Object.assign({ airJumps: true, ledgeFloat: true }, base)).got;
+    if (!gotMew.size) return; // Mew ไม่ได้เหรียญไหนเลย = ไม่มีทางลัด ไม่ต้องจำลอง Bobo
+    const gotBobo = reach(CQ, lv, bobo, coins, base).got;
     coins.forEach(function (c, i) {
-      if (states[i].length) out.warn('  ⚠ ทางลัด Mew: เหรียญ (' + c.tx + ', ' + c.ty + ') ห้อง ' + k + ' (' + states[i].join(', ') + ')');
+      if (gotMew.has(i) && !gotBobo.has(i)) states[i].push.apply(states[i], colorless ? [SW_NAME.purple, SW_NAME.orange] : [SW_NAME[sw]]);
     });
+  });
+  coins.forEach(function (c, i) {
+    if (states[i].length) out.warn('  ⚠ ทางลัด Mew: เหรียญ (' + c.tx + ', ' + c.ty + ') ห้อง ' + k + ' (' + states[i].join(', ') + ')');
   });
 }
 
+/** งานของกฎ 5: ทีละห้อง เฉพาะเมื่อเลือก Mew (ไม่เลือก = ข้ามและบอกในผล) */
+function planShortcuts(lv, label, chars) {
+  if (!chars.some(function (c) { return c.id === 'mew'; })) {
+    return [{ kind: 'log', msg: label + ': ข้ามกฎ 5 (ทางลัด Mew) เพราะไม่ได้เลือก Mew', weight: 0 }];
+  }
+  return lv.rooms.map(function (room, k) { return { kind: 'shortcut', room: k, weight: (room.tx1 - room.tx0 + 1) * 6 }; });
+}
+
+// ── รันงานจำลองหนึ่งงาน (ในโปรเซสหลักหรือใน worker) ───────────────────
+const levelCache = new Map(); // stage.id -> { lv, pool } แยกต่อโปรเซส (BFS คืนสถานะสวิตช์ของ lv เองทุกครั้ง)
+function stageContext(stageId) {
+  let c = levelCache.get(stageId);
+  if (!c) {
+    const stage = CQ.STAGES.find(function (st) { return st.id === stageId; });
+    const lv = CQ.parseLevel(stage.sections, { staticPlatforms: true });
+    c = { stage: stage, lv: lv, label: stageLabel(stage), pool: stage.fixedCoins ? null : Spawn.buildPool(lv) };
+    levelCache.set(stageId, c);
+  }
+  return c;
+}
+
+/**
+ * ctx = { lv, label, pool? } (งานของสเตจจริงมี pool; เทสต์ส่ง lv ที่สร้างเอง)
+ * job = { kind: 'pool' | 'fixed1' | 'fixed3' | 'shortcut' | 'fail' | 'log', ... } — พิมพ์ผ่าน out
+ */
+function runJob(job, ctx, out) {
+  const lv = ctx.lv, label = ctx.label;
+  const ch = job.charId ? CQ.CHARACTERS.find(function (c) { return c.id === job.charId; }) : null;
+  switch (job.kind) {
+    case 'pool':
+      checkReach(lv, ch, poolTargets(lv, ctx.pool), label, {}, out);
+      break;
+    case 'fixed1':
+      checkReach(lv, ch, fixedTargets(lv), label + ' จากจุดเริ่ม (' + SW_NAME.purple + ')', { sw: 'purple' }, out);
+      break;
+    case 'fixed3': {
+      const room = lv.rooms[job.room];
+      const tg = fixedTargets(lv).filter(inRoom(room));
+      if (job.room === 0) {
+        checkReach(lv, ch, tg, label + ' ห้อง 0 จากจุดเริ่ม (' + SW_NAME.purple + ')', { sw: 'purple', bounds: room }, out);
+      } else {
+        const cp = lv.checkpoints.filter(inRoom(room))[0];
+        checkReach(lv, ch, tg, label + ' ห้อง ' + job.room + ' จากเช็กพอยต์ (' + SW_NAME[job.sw] + ')', { start: cp, sw: job.sw, bounds: room }, out);
+      }
+      break;
+    }
+    case 'shortcut': mewShortcutRoom(lv, job.room, out); break;
+    case 'fail': out.fail(job.msg); break;
+    case 'log': out.log(job.msg); break;
+    default: throw new Error('ไม่รู้จักชนิดงาน ' + job.kind);
+  }
+}
+
+/** รันงานของสเตจหนึ่งใน worker: คืนเหตุการณ์ที่พิมพ์ตามลำดับ [[ชนิด, ข้อความ], ...] */
+function runStageJob(stageId, job) {
+  const c = stageContext(stageId);
+  const col = collector();
+  runJob(job, c, col.out);
+  return col.events;
+}
+
+/** เก็บสิ่งที่ถูกพิมพ์ไว้เล่นซ้ำตามลำดับ (ใช้ข้าม worker และเรียงผลให้เหมือนรันทีละงาน) */
+function collector() {
+  const events = [];
+  return {
+    events: events,
+    out: {
+      fail: function (m) { events.push(['fail', m]); },
+      warn: function (m) { events.push(['warn', m]); },
+      log: function (m) { events.push(['log', m]); }
+    }
+  };
+}
+function replay(events) { events.forEach(function (e) { OUT[e[0]](e[1]); }); }
+
 // ── ทดลองสุ่มแบบรายวัน 1 ปี ───────────────────────────────────────
-function checkDaily(lv, pool, stage) {
+function checkDaily(lv, pool, stage, out) {
+  const fail = out.fail;
   const day0 = new Date(2026, 0, 1);
   const ITEMS = Spawn.itemsFor(stage);
   const MODES = [
@@ -305,14 +414,92 @@ function checkDaily(lv, pool, stage) {
       }
     }
     const today = Spawn.pick(pool, lv.w, Spawn.makeRng(Spawn.modeSeed(Spawn.dailySeed(), m.id, stage.id)), { coins: m.coins, items: ITEMS });
-    console.log(m.name + ' ทดลองสุ่มรายวัน 366 วัน: ' + (366 - badDays) + ' วันผ่าน | วันนี้ (' + Spawn.dailySeed() + '): เหรียญ ' + today.coins.length + ', ไอเทม ' +
+    out.log(m.name + ' ทดลองสุ่มรายวัน 366 วัน: ' + (366 - badDays) + ' วันผ่าน | วันนี้ (' + Spawn.dailySeed() + '): เหรียญ ' + today.coins.length + ', ไอเทม ' +
       today.items.map(function (i) { return i.type + '@' + i.tx; }).join(' '));
   });
 }
 
-function main() {
-  stages.forEach(checkStage);
+/** จำนวน worker: --jobs / CQ_CHECK_JOBS ถ้าไม่กำหนดใช้จำนวนแกน CPU (ไม่เกินจำนวนงาน) */
+function resolveJobs(taskCount) {
+  const cores = os.availableParallelism ? os.availableParallelism() : os.cpus().length;
+  const want = jobsOption > 0 ? jobsOption : cores;
+  return Math.max(1, Math.min(want, taskCount));
+}
 
+/**
+ * ลำดับที่พิมพ์ = ต่อสเตจ: ส่วนเบา → งานจำลองตามแผน → ส่วนท้าย (ไม่ว่าจะรันขนานกี่ตัวผลก็เรียงแบบนี้เสมอ)
+ * steps[i] = { events } เมื่อพร้อมพิมพ์ ({ run } = ต้องรันก่อนพิมพ์ ใช้กับส่วนท้ายที่เบา)
+ */
+async function main() {
+  const startedAt = Date.now();
+  const steps = [], tasks = [];
+  stages.forEach(function (stage) {
+    const col = collector();
+    const prep = stagePrep(stage, col.out);
+    steps.push({ events: col.events });
+    prep.jobs.forEach(function (job) {
+      const step = { stageId: stage.id, job: job, events: null };
+      steps.push(step);
+      tasks.push(step);
+    });
+    steps.push({ run: function () { const c = collector(); prep.after(c.out); return c.events; } });
+  });
+
+  let next = 0;
+  const flush = function () {
+    while (next < steps.length) {
+      const st = steps[next];
+      if (!st.events && st.run) st.events = st.run();
+      if (!st.events) return;
+      replay(st.events);
+      next++;
+    }
+  };
+
+  const heavy = tasks.filter(function (t) { return t.job.weight > 0; });
+  const nWorkers = resolveJobs(heavy.length);
+  if (nWorkers <= 1) {
+    // ทีละงานในโปรเซสเดียว (ผลเหมือนกันทุกอย่าง ใช้ตอนดีบัก/เครื่องแกนเดียว)
+    tasks.forEach(function (t) { t.events = runStageJob(t.stageId, t.job); flush(); });
+    flush();
+  } else {
+    // งานที่ไม่หนัก (weight 0 เช่น แจ้งข้อความ) รันในโปรเซสหลักทันที ที่เหลือแจกงานหนักสุดก่อนให้ worker ที่ว่าง
+    tasks.forEach(function (t) { if (!(t.job.weight > 0)) t.events = runStageJob(t.stageId, t.job); });
+    const queue = heavy.slice().sort(function (a, b) { return b.job.weight - a.job.weight; });
+    const { Worker } = require('worker_threads');
+    await new Promise(function (resolve, reject) {
+      let pending = queue.length, alive = 0;
+      const workers = [];
+      const finish = function (err) {
+        workers.forEach(function (w) { w.terminate(); });
+        if (err) reject(err); else resolve();
+      };
+      for (let k = 0; k < nWorkers; k++) {
+        const w = new Worker(path.join(__dirname, 'lib', 'check-worker.js'));
+        workers.push(w);
+        alive++;
+        let current = null;
+        const give = function () {
+          current = queue.shift();
+          if (current) w.postMessage({ stageId: current.stageId, job: current.job });
+        };
+        w.on('message', function (m) {
+          if (m.error) { finish(new Error(m.error)); return; }
+          current.events = m.events;
+          flush();
+          if (--pending === 0) { finish(); return; }
+          give();
+        });
+        w.on('error', finish);
+        give();
+      }
+      if (!pending) finish();
+    });
+    flush();
+  }
+
+  const secs = (Date.now() - startedAt) / 1000;
+  console.log('ใช้เวลา ' + (secs >= 120 ? (secs / 60).toFixed(1) + ' นาที' : secs.toFixed(0) + ' วินาที') + ' (' + nWorkers + ' worker, ' + tasks.length + ' งาน)');
   if (failed) {
     console.log('ผลตรวจ: ไม่ผ่าน');
     process.exit(1);
@@ -320,5 +507,10 @@ function main() {
   console.log('ผลตรวจ: ผ่าน ✓');
 }
 
-if (require.main === module) main();
-module.exports = { CQ: CQ, checkReach: checkReach, checkFixed: checkFixed, fixedCounts: fixedCounts, fixedLayout: fixedLayout, fixedReach: fixedReach, mewShortcuts: mewShortcuts };
+if (require.main === module) {
+  main().catch(function (e) { console.error(e); process.exit(1); });
+}
+module.exports = {
+  CQ: CQ, checkReach: checkReach, checkFixed: checkFixed, fixedCounts: fixedCounts, fixedLayout: fixedLayout, fixedReach: fixedReach,
+  mewShortcuts: mewShortcuts, planFixedReach: planFixedReach, planShortcuts: planShortcuts, runJob: runJob, runStageJob: runStageJob, collector: collector
+};
