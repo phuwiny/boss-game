@@ -467,10 +467,32 @@
       if (ty > 0 && !solid(tx, ty - 1)) mask |= 1;
       if (!solid(tx - 1, ty)) mask |= 2;
       if (!solid(tx + 1, ty)) mask |= 4;
+      if (th.id === 'grassland' && this.meadowSprites.naturalWidth) {
+        const surface = (mask & 1) !== 0;
+        // Mirror the soil texture across tile boundaries to avoid visible seams.
+        const phase = tx % 8;
+        const flipX = phase >= 4;
+        const interior = 1 + (flipX ? 7 - phase : phase);
+        const col = surface && (mask & 2) ? 0 : surface && (mask & 4) ? 5 : interior;
+        const flip = flipX && col === interior;
+        return this.sprite(['meadow-ground', surface, col, flip].join('-'), 32, 32, c => {
+          if (flip) { c.translate(32, 0); c.scale(-1, 1); }
+          c.imageSmoothingEnabled = false;
+          const sx = surface ? col * 32 : (col - 1) * 32;
+          c.drawImage(this.meadowSprites, sx, surface ? 0 : 32, 32, 32, 0, 0, 32, 32);
+        });
+      }
       const v = hash(tx, ty) % 3;
       return this.sprite(th.id + 'g' + mask + '_' + v, 32, 32, function (c) { drawGround(c, mask, v, th.ground); });
     }
     if (t === TILE.BRICK) {
+      if (th.id === 'grassland' && this.meadowObjects?.naturalWidth) {
+        const crate = W.tileAt(lv, tx - 1, ty) !== TILE.BRICK && W.tileAt(lv, tx + 1, ty) !== TILE.BRICK &&
+          W.tileAt(lv, tx, ty - 1) !== TILE.BRICK && W.tileAt(lv, tx, ty + 1) !== TILE.BRICK;
+        return this.sprite(crate ? 'meadow-crate' : 'meadow-brick', 32, 32, c => {
+          c.drawImage(this.meadowObjects, crate ? 32 : 0, 0, 32, 32, 0, 0, 32, 32);
+        });
+      }
       if (th.id === 'forest') {
         const top = !W.isSolid(lv, tx, ty - 1);
         return this.sprite('stone' + (top ? 1 : 0), 32, 32, function (c) { drawStone(c, top); });
@@ -481,9 +503,23 @@
       let mask = 0;
       if (W.tileAt(lv, tx - 1, ty) !== TILE.ONEWAY) mask |= 1;
       if (W.tileAt(lv, tx + 1, ty) !== TILE.ONEWAY) mask |= 2;
+      if (th.id === 'grassland' && this.meadowSprites.naturalWidth) {
+        // End tiles carry the braces; the middle board extends long platforms.
+        const sx = mask === 3 ? 0 : mask & 1 ? 112 : mask & 2 ? 176 : 144;
+        return this.sprite('meadow-plank-' + mask, 32, 32, c => {
+          c.drawImage(this.meadowSprites, sx, 64, 32, 18, 0, 0, 32, 18);
+        });
+      }
       return this.sprite(th.id + 'plank' + mask, 32, 32, function (c) { drawPlank(c, mask, th.plank); });
     }
-    if (t === TILE.SPIKE) return this.sprite('spike', 32, 32, drawSpikes);
+    if (t === TILE.SPIKE) {
+      if (th.id === 'grassland' && this.meadowObjects?.naturalWidth) {
+        return this.sprite('meadow-spikes', 32, 32, c => {
+          c.drawImage(this.meadowObjects, 64, 0, 30, 16, 1, 16, 30, 16);
+        });
+      }
+      return this.sprite('spike', 32, 32, drawSpikes);
+    }
     return null;
   };
 
@@ -724,31 +760,7 @@
       };
       this.layers.far.fill = '#a8d4cc';
       this.layers.near.fill = '#78c66d';
-      if (this.grasslandConcept && this.grasslandConcept.naturalWidth) {
-        // The upper Grassland panel is the approved concept. Sample only its
-        // sky/mountain/meadow region, leaving the illustrated floor and brick out.
-        const sx = 180, sy = 8, sw = 1260, sh = 247;
-        const pw = 1701, ph = 334;
-        const cv = makeCanvas(pw * 2, ph);
-        const c = cv.getContext('2d');
-        c.imageSmoothingEnabled = false;
-        c.drawImage(this.grasslandConcept, sx, sy, sw, sh, 0, 0, pw, ph);
-        c.save();
-        c.translate(pw * 2, 0);
-        c.scale(-1, 1);
-        c.drawImage(this.grasslandConcept, sx, sy, sw, sh, 0, 0, pw, ph);
-        c.restore();
-        // Tall mobile viewports expose the top edge of this anchored layer.
-        // Fade it into the existing sky instead of showing a hard rectangle.
-        c.globalCompositeOperation = 'destination-in';
-        const fade = c.createLinearGradient(0, 0, 0, 95);
-        fade.addColorStop(0, 'rgba(0,0,0,0)');
-        fade.addColorStop(1, 'rgba(0,0,0,1)');
-        c.fillStyle = fade;
-        c.fillRect(0, 0, pw * 2, ph);
-        this.layers.far = { cv: cv, w: pw * 2, h: ph, fill: '#8bc872' };
-        this.layers.near = null;
-      }
+
     }
     this.cloudSprite = mk(120, 50, function (c) {
       c.fillStyle = 'rgba(255,255,255,0.95)';
@@ -867,6 +879,16 @@
       this.theme = th;
       this.layers = null;
     }
+    if (th.id === 'grassland' && !this.meadowBackground) {
+      this.meadowBackground = new Image();
+      this.meadowBackground.src = 'assets/grassland/2026-12-06_background.jpg';
+      this.meadowSprites = new Image();
+      this.meadowSprites.src = 'assets/grassland/2026-12-06_sprites.png';
+      this.meadowCoin = new Image();
+      this.meadowCoin.src = 'assets/grassland/2026-12-06_coin-c.png';
+      this.meadowObjects = new Image();
+      this.meadowObjects.src = 'assets/grassland/2026-12-06_items-and-blocks.png';
+    }
     const forest = th.id === 'forest';
     const castle = th.id === 'castle';
     const haunted = th.id === 'haunted';
@@ -947,12 +969,24 @@
     this.minimap = mm;
   };
 
+  // Atlas rectangles are sized in world pixels and anchored at ground level.
+  const meadowDecor = {
+    tree: [0, 96, 128, 101], bush: [132, 96, 40, 25], tuft: [176, 96, 18, 13],
+    flower: [198, 96, 18, 16], rock: [220, 96, 26, 13]
+  };
+
   Renderer.prototype.drawDecor = function (back, time) {
     const ctx = this.ctx;
     const x0 = this.cx - 80, x1 = this.cx + this.viewW + 80;
     for (let i = 0; i < this.decor.length; i++) {
       const d = this.decor[i];
       if (!!d.back !== back || d.x < x0 || d.x > x1) continue;
+      if (this.theme.id === 'grassland' && this.meadowSprites.naturalWidth && meadowDecor[d.k]) {
+        const [sx, sy, w, h] = meadowDecor[d.k];
+        const scale = d.s || 1;
+        ctx.drawImage(this.meadowSprites, sx, sy, w, h, d.x - w * scale / 2, d.y - h * scale, w * scale, h * scale);
+        continue;
+      }
       switch (d.k) {
         case 'tree': {
           const s = d.s;
@@ -1168,12 +1202,6 @@
   Renderer.prototype.render = function (g, time) {
     const ctx = this.ctx, S = this.S;
     if (this.theme.id === 'haunted') this.preloadHauntedArt();
-    if (this.theme.id === 'grassland' && !this.grasslandConcept && typeof Image !== 'undefined') {
-      const img = new Image();
-      this.grasslandConcept = img;
-      img.onload = () => { this.layers = null; };
-      img.src = 'assets/concepts/2026-10-14_scene-concepts.png';
-    }
     if (!this.layers) this.buildLayers();
     let cx = this.cam.x, cy = this.cam.y;
     if (g.shake > 0) {
@@ -1185,17 +1213,27 @@
 
     ctx.setTransform(S, 0, 0, S, 0, 0);
     ctx.imageSmoothingEnabled = true;
-    this.drawSky(g, time);
-    this.drawLayer(this.layers.far, 0.12, 0.25, 30);
-    if (this.layers.near) this.drawLayer(this.layers.near, 0.3, 0.45, 40);
-    else if (this.theme.id === 'grassland') {
-      // The concept panorama covers the desktop sky; restore its sun above it.
-      const sx = this.viewW * 0.8 - this.cx * 0.01;
-      const sy = 64 - (this.cy - this.camMaxY()) * 0.05;
-      ctx.fillStyle = 'rgba(255,245,190,0.28)';
-      ellipse(ctx, sx, sy, 43, 43); ctx.fill();
-      ctx.fillStyle = '#fff3bd';
-      ellipse(ctx, sx, sy, 26, 26); ctx.fill();
+    if (this.theme.id === 'grassland' && this.meadowBackground.naturalWidth) {
+      const img = this.meadowBackground;
+      const height = Math.ceil(this.viewH * 1.12);
+      const width = Math.ceil(height * img.naturalWidth / img.naturalHeight);
+      const offset = Math.floor(cx * 0.16);
+      const y = -Math.round((height - this.viewH) * clamp(cy / Math.max(1, this.camMaxY()), 0, 1));
+      // Alternate mirrored panels so the panorama meets at identical edge pixels.
+      ctx.save();
+      for (let i = Math.floor(offset / width); i * width - offset < this.viewW; i++) {
+        const x = i * width - offset;
+        ctx.save();
+        ctx.translate(x + (i % 2 ? width : 0), y);
+        if (i % 2) ctx.scale(-1, 1);
+        ctx.drawImage(img, 0, 0, width + 0.5, height);
+        ctx.restore();
+      }
+      ctx.restore();
+    } else {
+      this.drawSky(g, time);
+      this.drawLayer(this.layers.far, 0.12, 0.25, 30);
+      if (this.layers.near) this.drawLayer(this.layers.near, 0.3, 0.45, 40);
     }
 
     ctx.setTransform(S, 0, 0, S, -cx * S, -cy * S);
@@ -1291,6 +1329,12 @@
   Renderer.prototype.drawPlatform = function (pl) {
     const ctx = this.ctx;
     if (pl.x + pl.w < this.cx || pl.x > this.cx + this.viewW) return;
+    if (this.theme.id === 'grassland' && this.meadowSprites.naturalWidth) {
+      const sx = pl.w <= 32 ? 0 : pl.w <= 64 ? 40 : 112;
+      const width = sx === 0 ? 32 : sx === 40 ? 64 : 96;
+      ctx.drawImage(this.meadowSprites, sx, 64, width, 18, pl.x, pl.y, pl.w, pl.h);
+      return;
+    }
     if (this.theme.id === 'haunted') { this.drawHauntedPlatform(pl); return; }
     ctx.fillStyle = '#7a4c25';
     rr(ctx, pl.x, pl.y, pl.w, pl.h, 5); ctx.fill();
@@ -1315,6 +1359,15 @@
       const t = time - s.hit;
       const ext = t < 0.45 ? Math.cos(t * 28) * 8 * (1 - t / 0.45) : 0;
       const top = base - 14 - ext;
+      if (this.theme.id === 'grassland' && this.meadowObjects?.naturalWidth) {
+        const art = this.meadowObjects;
+        const cap = Math.min(top, base - 6);
+        const coilHeight = base - 4 - (cap + 6);
+        if (coilHeight > 0) ctx.drawImage(art, 96, 6, 26, 12, x + 3, cap + 6, 26, coilHeight);
+        ctx.drawImage(art, 96, 18, 26, 4, x + 3, base - 4, 26, 4);
+        ctx.drawImage(art, 96, 0, 26, 6, x + 3, cap, 26, 6);
+        continue;
+      }
       ctx.fillStyle = '#4b5260';
       rr(ctx, x + 4, base - 4, 24, 4, 1.5); ctx.fill();
       ctx.strokeStyle = '#9aa3ad';
@@ -1379,10 +1432,31 @@
     const bob = Math.sin(time * 3 + c.phase) * 2.2;
     const spin = Math.cos(time * 3.4 + c.phase);
     const sx = Math.max(0.14, Math.abs(spin));
+    const meadow = this.theme.id === 'grassland';
     ctx.save();
     ctx.translate(x, y + bob);
-    ctx.fillStyle = 'rgba(255,214,70,0.22)';
-    ellipse(ctx, 0, 0, 15, 15); ctx.fill();
+    if (meadow) {
+      const glint = Math.sin(time * 5 + c.phase);
+      if (Math.abs(glint) > 0.68) {
+        const px = glint > 0 ? 12 : -12;
+        const py = glint > 0 ? -9 : 7;
+        ctx.globalAlpha = (Math.abs(glint) - 0.68) / 0.32;
+        ctx.fillStyle = '#fff1b0';
+        ctx.fillRect(px - 2, py, 5, 1);
+        ctx.fillRect(px, py - 2, 1, 5);
+        ctx.globalAlpha = 1;
+      }
+      if (this.meadowCoin?.naturalWidth) {
+        ctx.scale(sx, 1);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(this.meadowCoin, -11, -11, 22, 22);
+        ctx.restore();
+        return;
+      }
+    } else {
+      ctx.fillStyle = 'rgba(255,214,70,0.22)';
+      ellipse(ctx, 0, 0, 15, 15); ctx.fill();
+    }
     ctx.scale(sx, 1);
     ctx.fillStyle = spin > 0 ? '#ffd23f' : '#f2b51c';
     ellipse(ctx, 0, 0, 9.5, 9.5); ctx.fill();
@@ -2041,7 +2115,25 @@
     ellipse(ctx, 0, 0, 17 * pulse, 17 * pulse); ctx.fill();
     ctx.fillStyle = 'rgba(' + ITEM_GLOW[it.type] + ',0.25)';
     ellipse(ctx, 0, 0, 11, 11); ctx.fill();
-    drawItemIcon(ctx, it.type, time);
+    const art = this.theme.id === 'grassland' && this.meadowObjects;
+    if (art?.naturalWidth && it.type === 'wing') {
+      const flap = Math.sin(time * 6) * 0.25;
+      ctx.translate(0, 3);
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.rotate(-side * flap);
+        ctx.drawImage(art, side < 0 ? 52 : 68, 32, 16, 16, side < 0 ? -16 : 0, -11, 16, 16);
+        ctx.restore();
+      }
+      ctx.drawImage(art, 84, 32, 6, 7, -3, -3, 6, 7);
+    } else if (art?.naturalWidth && it.type === 'mush') {
+      ctx.drawImage(art, 0, 32, 25, 23, -12.5, -12, 25, 23);
+    } else if (art?.naturalWidth && it.type === 'star') {
+      ctx.rotate(Math.sin(time * 3) * 0.15);
+      ctx.drawImage(art, 26, 32, 25, 25, -12.5, -12.5, 25, 25);
+    } else {
+      drawItemIcon(ctx, it.type, time);
+    }
     ctx.restore();
   };
 
