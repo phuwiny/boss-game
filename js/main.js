@@ -39,7 +39,7 @@
   };
   // ภาพเมนูของสเตจเดิม (สเตจใหม่ใส่ stage.menuArt เอง)
   const MENU_ART = {
-    grassland: 'assets/2026-10-13_grassland-menu.webp',
+    grassland: 'assets/grassland/2026-12-06_preview.jpg',
     forest: 'assets/2026-10-13_forest-menu.webp',
     castle: 'assets/2026-10-14_castle-menu.webp'
   };
