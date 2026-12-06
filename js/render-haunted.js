@@ -912,8 +912,9 @@
   /** แผนที่แสงคงที่ทั้งด่าน: เติมสีมืด + เจาะแสงเทียน/เชิงเทียน/โคมฟักทอง/สวิตช์ (สร้างใหม่เมื่อเปลี่ยนด่านหรือ alpha) */
   Renderer.prototype.darkStaticMap = function (g) {
     const lv = g.lv, alpha = g.stage.dark.alpha;
+    const hasSpikeArt = !!this.itemAtlas?.complete && this.itemAtlas.naturalWidth > 0;
     const m = this.darkMap;
-    if (m && m.lv === lv && m.decor === this.decor && m.alpha === alpha) return m.cv;
+    if (m && m.lv === lv && m.decor === this.decor && m.alpha === alpha && m.hasSpikeArt === hasSpikeArt) return m.cv;
     const cv = document.createElement('canvas');
     cv.width = Math.ceil((lv.w * T + 2 * DARK_PAD) * DARK_RES);
     cv.height = Math.ceil((lv.h * T + 2 * DARK_PAD) * DARK_RES);
@@ -937,22 +938,15 @@
       const s = lv.switches[i];
       light((s.tx + 0.5) * T, (s.ty + 0.5) * T, DARK_LIGHT.sw, 0.8);
     }
-    // หนาม: เจาะเป็นซี่ ๆ ตามรูปสไปรต์ (drawHauntedSpikes: 3 ซี่ ฐาน 10 สูงจาก y 13 ถึง 30) path เดียว fill ครั้งเดียว
+    // Use the visible spike silhouette so the dark gaps stay aligned with the art.
     c.globalAlpha = DARK_CUT_SPIKE;
-    c.beginPath();
     for (let i = 0; i < lv.tiles.length; i++) {
       if (lv.tiles[i] !== TILE.SPIKE) continue;
-      const bx = ((i % lv.w) * T + DARK_PAD) * DARK_RES, by = (Math.floor(i / lv.w) * T + DARK_PAD) * DARK_RES;
-      for (let j = 0; j < 3; j++) {
-        const x0 = bx + (1 + j * 10) * DARK_RES;
-        c.moveTo(x0 - 0.5, by + 31 * DARK_RES);
-        c.lineTo(x0 + 5 * DARK_RES, by + 12 * DARK_RES);
-        c.lineTo(x0 + 10 * DARK_RES + 0.5, by + 31 * DARK_RES);
-        c.closePath();
-      }
+      const tx = i % lv.w, ty = Math.floor(i / lv.w);
+      const spike = this.tileSprite(lv, tx, ty, TILE.SPIKE);
+      c.drawImage(spike, (tx * T + DARK_PAD) * DARK_RES, (ty * T + DARK_PAD) * DARK_RES, T * DARK_RES, T * DARK_RES);
     }
-    c.fill();
-    this.darkMap = { lv: lv, decor: this.decor, alpha: alpha, cv: cv };
+    this.darkMap = { lv: lv, decor: this.decor, alpha: alpha, hasSpikeArt: hasSpikeArt, cv: cv };
     return cv;
   };
 
