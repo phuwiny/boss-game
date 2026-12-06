@@ -444,9 +444,41 @@
     }
   }
 
+  const masonryShade = {
+    forest: 'grayscale(1) sepia(.45) hue-rotate(49deg) brightness(.76)',
+    castle: 'grayscale(1) sepia(.35) hue-rotate(202deg) brightness(.82)',
+    haunted: 'grayscale(1) sepia(.5) hue-rotate(218deg) brightness(.76)'
+  };
+
+  function imageReady(image) {
+    return image?.complete && image.naturalWidth > 0;
+  }
+
   Renderer.prototype.tileSprite = function (lv, tx, ty, t) {
     const W = CQ.World;
     const th = this.theme;
+    const objects = this.itemAtlas;
+    if (imageReady(objects) && t === TILE.SPIKE) {
+      return this.sprite(th.id + '-atlas-spike', 32, 32, c => {
+        c.imageSmoothingEnabled = false;
+        if (masonryShade[th.id]) c.filter = masonryShade[th.id];
+        c.drawImage(objects, 64, 0, 30, 16, 1, 16, 30, 16);
+      });
+    }
+    if (imageReady(objects) && t === TILE.BRICK) {
+      const crate = th.id === 'grassland' && W.tileAt(lv, tx - 1, ty) !== TILE.BRICK &&
+        W.tileAt(lv, tx + 1, ty) !== TILE.BRICK && W.tileAt(lv, tx, ty - 1) !== TILE.BRICK &&
+        W.tileAt(lv, tx, ty + 1) !== TILE.BRICK;
+      return this.sprite(th.id + (crate ? '-atlas-crate' : '-atlas-brick'), 32, 32, c => {
+        c.imageSmoothingEnabled = false;
+        if (!crate) {
+          c.fillStyle = th.id === 'grassland' ? '#492032' : '#2e2937';
+          c.fillRect(0, 0, 32, 32);
+        }
+        if (masonryShade[th.id]) c.filter = masonryShade[th.id];
+        c.drawImage(objects, crate ? 32 : 0, 0, 32, 32, 0, 0, 32, 32);
+      });
+    }
     if (th.id === 'haunted') return this.hauntedTileSprite(lv, tx, ty, t);
     if (th.id === 'castle' && (t === TILE.GROUND || t === TILE.BRICK)) {
       if (t === TILE.BRICK) {
@@ -461,15 +493,15 @@
       const v = (tx + ty) % 2;
       return this.sprite('cfloor' + mask + '_' + v, 32, 32, function (c) { drawCastleFloor(c, mask, v); });
     }
-    const forestArt = th.id === 'forest' && this.forestSprites?.naturalWidth ? this.forestSprites : null;
-    if (t === TILE.GROUND || (t === TILE.BRICK && forestArt)) {
+    const forestArt = th.id === 'forest' && imageReady(this.forestSprites) ? this.forestSprites : null;
+    if (t === TILE.GROUND) {
       const solid = function (x, y) { return W.isSolid(lv, x, y); };
       let mask = 0;
       if (ty > 0 && !solid(tx, ty - 1)) mask |= 1;
       if (!solid(tx - 1, ty)) mask |= 2;
       if (!solid(tx + 1, ty)) mask |= 4;
       const terrain = th.id === 'grassland' ? this.meadowSprites : forestArt;
-      if (terrain?.naturalWidth) {
+      if (imageReady(terrain)) {
         const surface = (mask & 1) !== 0;
         // Mirror the soil texture across tile boundaries to avoid visible seams.
         const phase = tx % 8;
@@ -477,9 +509,18 @@
         const interior = 1 + (flipX ? 7 - phase : phase);
         const col = surface && (mask & 2) ? 0 : surface && (mask & 4) ? 5 : interior;
         const flip = flipX && col === interior;
-        return this.sprite([th.id, 'ground', surface, col, flip].join('-'), 32, 32, c => {
+        const supportedCorner = (col === 0 || col === 5) && solid(tx, ty + 1);
+        const key = [th.id, 'ground', surface, col, flip, supportedCorner ? phase : ''].join('-');
+        return this.sprite(key, 32, 32, c => {
           if (flip) { c.translate(32, 0); c.scale(-1, 1); }
           c.imageSmoothingEnabled = false;
+          if (supportedCorner) {
+            // Extend the wall under the moss where the corner sits on a solid tile.
+            c.save();
+            if (flipX) { c.translate(32, 0); c.scale(-1, 1); }
+            c.drawImage(terrain, (interior - 1) * 32, 40, 32, 24, 0, 8, 32, 24);
+            c.restore();
+          }
           const sx = surface ? col * 32 : (col - 1) * 32;
           c.drawImage(terrain, sx, surface ? 0 : 32, 32, 32, 0, 0, 32, 32);
         });
@@ -488,13 +529,6 @@
       return this.sprite(th.id + 'g' + mask + '_' + v, 32, 32, function (c) { drawGround(c, mask, v, th.ground); });
     }
     if (t === TILE.BRICK) {
-      if (th.id === 'grassland' && this.itemAtlas?.naturalWidth) {
-        const crate = W.tileAt(lv, tx - 1, ty) !== TILE.BRICK && W.tileAt(lv, tx + 1, ty) !== TILE.BRICK &&
-          W.tileAt(lv, tx, ty - 1) !== TILE.BRICK && W.tileAt(lv, tx, ty + 1) !== TILE.BRICK;
-        return this.sprite(crate ? 'meadow-crate' : 'meadow-brick', 32, 32, c => {
-          c.drawImage(this.itemAtlas, crate ? 32 : 0, 0, 32, 32, 0, 0, 32, 32);
-        });
-      }
       if (th.id === 'forest') {
         const top = !W.isSolid(lv, tx, ty - 1);
         return this.sprite('stone' + (top ? 1 : 0), 32, 32, function (c) { drawStone(c, top); });
@@ -516,7 +550,7 @@
           c.drawImage(forestArt, sx, 64, 32, 28, 0, 0, 32, 28);
         });
       }
-      if (th.id === 'grassland' && this.meadowSprites.naturalWidth) {
+      if (th.id === 'grassland' && imageReady(this.meadowSprites)) {
         // End tiles carry the braces; the middle board extends long platforms.
         const sx = mask === 3 ? 0 : mask & 1 ? 112 : mask & 2 ? 176 : 144;
         return this.sprite('meadow-plank-' + mask, 32, 32, c => {
@@ -525,14 +559,7 @@
       }
       return this.sprite(th.id + 'plank' + mask, 32, 32, function (c) { drawPlank(c, mask, th.plank); });
     }
-    if (t === TILE.SPIKE) {
-      if (th.id === 'grassland' && this.itemAtlas?.naturalWidth) {
-        return this.sprite('meadow-spikes', 32, 32, c => {
-          c.drawImage(this.itemAtlas, 64, 0, 30, 16, 1, 16, 30, 16);
-        });
-      }
-      return this.sprite('spike', 32, 32, drawSpikes);
-    }
+    if (t === TILE.SPIKE) return this.sprite('spike', 32, 32, drawSpikes);
     return null;
   };
 
@@ -1009,7 +1036,7 @@
     for (let i = 0; i < this.decor.length; i++) {
       const d = this.decor[i];
       if (!!d.back !== back || d.x < x0 || d.x > x1) continue;
-      if (atlas?.naturalWidth && rectangles[d.k]) {
+      if (imageReady(atlas) && rectangles[d.k]) {
         const [sx, sy, w, h] = rectangles[d.k];
         const scale = forest && d.k === 'tuft' ? 0.4 : d.s || 1;
         ctx.drawImage(atlas, sx, sy, w, h, d.x - w * scale / 2, d.y - h * scale, w * scale, h * scale);
@@ -1243,7 +1270,7 @@
     ctx.imageSmoothingEnabled = true;
     const img = this.theme.id === 'forest' ? this.forestBackground :
       this.theme.id === 'grassland' ? this.meadowBackground : null;
-    if (img?.naturalWidth) {
+    if (imageReady(img)) {
       const height = Math.ceil(this.viewH * 1.12);
       const width = Math.ceil(height * img.naturalWidth / img.naturalHeight);
       const offset = Math.floor(cx * 0.16);
@@ -1358,13 +1385,13 @@
   Renderer.prototype.drawPlatform = function (pl) {
     const ctx = this.ctx;
     if (pl.x + pl.w < this.cx || pl.x > this.cx + this.viewW) return;
-    if (this.theme.id === 'forest' && this.forestSprites?.naturalWidth) {
+    if (this.theme.id === 'forest' && imageReady(this.forestSprites)) {
       const width = pl.w <= 32 ? 32 : pl.w <= 64 ? 64 : 96;
       const sx = width === 32 ? 0 : width === 64 ? 32 : 96;
       ctx.drawImage(this.forestSprites, sx, 64, width, 28, pl.x, pl.y, pl.w, 28);
       return;
     }
-    if (this.theme.id === 'grassland' && this.meadowSprites.naturalWidth) {
+    if (this.theme.id === 'grassland' && imageReady(this.meadowSprites)) {
       const sx = pl.w <= 32 ? 0 : pl.w <= 64 ? 40 : 112;
       const width = sx === 0 ? 32 : sx === 40 ? 64 : 96;
       ctx.drawImage(this.meadowSprites, sx, 64, width, 18, pl.x, pl.y, pl.w, pl.h);
@@ -1394,13 +1421,16 @@
       const t = time - s.hit;
       const ext = t < 0.45 ? Math.cos(t * 28) * 8 * (1 - t / 0.45) : 0;
       const top = base - 14 - ext;
-      if (this.theme.id === 'grassland' && this.itemAtlas?.naturalWidth) {
+      if (imageReady(this.itemAtlas)) {
         const art = this.itemAtlas;
         const cap = Math.min(top, base - 6);
         const coilHeight = base - 4 - (cap + 6);
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
         if (coilHeight > 0) ctx.drawImage(art, 96, 6, 26, 12, x + 3, cap + 6, 26, coilHeight);
         ctx.drawImage(art, 96, 18, 26, 4, x + 3, base - 4, 26, 4);
         ctx.drawImage(art, 96, 0, 26, 6, x + 3, cap, 26, 6);
+        ctx.restore();
         continue;
       }
       ctx.fillStyle = '#4b5260';
@@ -1481,7 +1511,7 @@
       ctx.globalAlpha = alpha;
     }
     ctx.scale(sx, 1);
-    if (this.coinSprite?.naturalWidth) {
+    if (imageReady(this.coinSprite)) {
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(this.coinSprite, -11, -11, 22, 22);
       ctx.restore();
@@ -2145,21 +2175,36 @@
     ctx.fillStyle = 'rgba(' + ITEM_GLOW[it.type] + ',0.25)';
     ellipse(ctx, 0, 0, 11, 11); ctx.fill();
     const art = this.itemAtlas;
-    if (art?.naturalWidth && it.type === 'wing') {
+    if (imageReady(art) && !this.pickupSprites) {
+      // Isolate each sprite before scaling or rotating it on screen so pixel
+      // sampling cannot reach the adjoining masonry or other pickups.
+      const cut = (x, w, h) => {
+        const sprite = makeCanvas(w, h);
+        const c = sprite.getContext('2d');
+        c.imageSmoothingEnabled = false;
+        c.drawImage(art, x, 32, w, h, 0, 0, w, h);
+        return sprite;
+      };
+      this.pickupSprites = { mush: cut(0, 25, 23), star: cut(26, 25, 25),
+        left: cut(52, 16, 16), right: cut(68, 16, 16), gem: cut(84, 6, 7) };
+    }
+    const sprites = this.pickupSprites;
+    if (sprites) ctx.imageSmoothingEnabled = false;
+    if (sprites && it.type === 'wing') {
       const flap = Math.sin(time * 6) * 0.25;
       ctx.translate(0, 3);
       for (const side of [-1, 1]) {
         ctx.save();
         ctx.rotate(-side * flap);
-        ctx.drawImage(art, side < 0 ? 52 : 68, 32, 16, 16, side < 0 ? -16 : 0, -11, 16, 16);
+        ctx.drawImage(side < 0 ? sprites.left : sprites.right, side < 0 ? -16 : 0, -11);
         ctx.restore();
       }
-      ctx.drawImage(art, 84, 32, 6, 7, -3, -3, 6, 7);
-    } else if (art?.naturalWidth && it.type === 'mush') {
-      ctx.drawImage(art, 0, 32, 25, 23, -12.5, -12, 25, 23);
-    } else if (art?.naturalWidth && it.type === 'star') {
+      ctx.drawImage(sprites.gem, -3, -3);
+    } else if (sprites && it.type === 'mush') {
+      ctx.drawImage(sprites.mush, -12.5, -12);
+    } else if (sprites && it.type === 'star') {
       ctx.rotate(Math.sin(time * 3) * 0.15);
-      ctx.drawImage(art, 26, 32, 25, 25, -12.5, -12.5, 25, 25);
+      ctx.drawImage(sprites.star, -12.5, -12.5);
     } else {
       drawItemIcon(ctx, it.type, time);
     }
