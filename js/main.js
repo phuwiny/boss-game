@@ -40,7 +40,7 @@
   // ภาพเมนูของสเตจเดิม (สเตจใหม่ใส่ stage.menuArt เอง)
   const MENU_ART = {
     grassland: 'assets/grassland/2026-12-06_preview.jpg',
-    forest: 'assets/2026-10-13_forest-menu.webp',
+    forest: 'assets/forest/2026-12-06_preview.jpg',
     castle: 'assets/2026-10-14_castle-menu.webp'
   };
 

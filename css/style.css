@@ -1295,7 +1295,7 @@ button:focus-visible, summary:focus-visible { outline: 3px solid #c24d22; outlin
 #screen-title .stage-btn { position: relative; min-height: 115px; padding: 0; border: 2px solid #cfd6c3; border-radius: 10px; overflow: hidden; align-items: end; background: #2c6c65; }
 #screen-title .stage-btn::before { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; background-size: cover; background-position: center; box-shadow: none; }
 #screen-title .stage-grassland::before { background-image: url('../assets/grassland/2026-12-06_preview.jpg'); }
-#screen-title .stage-forest::before { background-image: url('../assets/2026-10-13_forest-menu.webp'); }
+#screen-title .stage-forest::before { background-image: url('../assets/forest/2026-12-06_preview.jpg'); }
 #screen-title .stage-text { position: relative; z-index: 1; width: 100%; padding: 24px 10px 9px; color: #fff; background: linear-gradient(transparent, #102e2ce8); }
 #screen-title .stage-no { color: #edf1d9; font-size: 14px; }
 #screen-title .stage-name { font-size: 18px; }
