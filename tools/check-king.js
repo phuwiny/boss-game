@@ -185,9 +185,19 @@ t('สลับตรงเฟรมที่โล่กลับ', function ()
   step(s);
   assert.strictEqual(s.k.shield, other(s.lv.sw));
   s.lv.sw = other(s.lv.sw);
-  run(s, 1, function () {
-    if (s.k.shield) assert.strictEqual(s.k.shield, other(s.lv.sw));
+  // สีบล็อกกลายเป็นสีเดียวกับโล่ที่เพิ่งเกิด: สเต็ปถัดไปต้องแตก
+  assert.strictEqual(s.k.shield, s.lv.sw);
+  const breaks = count(s.ev, 'shieldBreak');
+  step(s);
+  assert.strictEqual(s.k.shield, null);
+  assert.strictEqual(count(s.ev, 'shieldBreak'), breaks + 1);
+  let shielded = 0;
+  run(s, 7, function () {
+    if (!s.k.shield) return;
+    shielded++;
+    assert.strictEqual(s.k.shield, other(s.lv.sw));
   });
+  assert.ok(shielded > 0, 'โล่ต้องกลับมาหลังครบช่วงเปิด');
 });
 
 t('หยุดที่ครึ่งพลัง', function () {
@@ -398,6 +408,7 @@ t('อยู่ในเขต', function () {
     [k.x, k.y, k.vx, k.vy, k.t, k.rest, k.openT, k.stunT, k.actT, k.hp].forEach(function (v) { assert.ok(Number.isFinite(v)); });
     s.ctx.fires.forEach(function (f) { assert.ok(Number.isFinite(f.x + f.y + f.vx + f.vy)); });
   });
+  assert.ok(s.ctx.fires.length > 0, 'ต้องมีลูกไฟให้ตรวจ');
   breaks = count(s.ev, 'shieldBreak');
   assert.ok(breaks >= 2 && count(s.ev, 'slam') >= 1 && count(s.ev, 'fire') >= 1);
 });
