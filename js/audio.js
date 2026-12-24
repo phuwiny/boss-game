@@ -1,5 +1,5 @@
 /*
- * Coin Quest — เสียง (เสียงเอฟเฟกต์และเพลงเริ่มต้นสังเคราะห์ด้วย Web Audio API
+ * Coin Quest — เสียง (เสียงเอฟเฟกต์และเพลงจาก js/songs.js สังเคราะห์ด้วย Web Audio API
  * เฉพาะสเตจที่ระบุ music ไว้จะเล่นไฟล์เพลงผ่าน <audio> แทน เพื่อให้เปิดผ่าน file:// ได้เหมือนเดิม)
  */
 (function (root) {
@@ -46,8 +46,9 @@
 
   function toneAt(t0, freq, dur, o) {
     o = o || {};
-    const osc = ac.createOscillator();
-    const g = ac.createGain();
+    const bus = o.bus || sfxBus;
+    const osc = bus.context.createOscillator();
+    const g = bus.context.createGain();
     const vol = o.vol || 0.2;
     osc.type = o.type || 'square';
     osc.frequency.setValueAtTime(freq, t0);
@@ -56,7 +57,7 @@
     g.gain.exponentialRampToValueAtTime(vol, t0 + (o.attack || 0.005));
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     osc.connect(g);
-    g.connect(o.bus || sfxBus);
+    g.connect(bus);
     osc.start(t0);
     osc.stop(t0 + dur + 0.03);
   }
@@ -217,42 +218,45 @@
     }
   };
 
-  // ── ดนตรีประกอบ (ลูปสั้น ๆ 8 ห้อง) ─────────────────────────────
-  const BPM = 132;
-  const BASE_STEP = 60 / BPM / 2; // โน้ตเขบ็ต 1 ชั้น
-  let STEP = BASE_STEP;
-  const _ = 0;
-  const MELODY = [
-    72, 76, 79, 76, 84, _, 79, _,
-    69, 72, 77, 72, 81, _, 77, _,
-    67, 71, 74, 71, 79, _, 74, _,
-    72, 76, 79, 84, 88, _, _, _,
-    72, 76, 79, 76, 84, _, 81, _,
-    77, _, 81, _, 79, _, 76, _,
-    74, _, 77, _, 76, _, 74, _,
-    72, _, 67, _, 72, _, _, _
-  ];
-  const ROOTS = [48, 53, 55, 48, 45, 53, 55, 48];
+  // ── ดนตรีประกอบ (โน้ตอยู่ใน js/songs.js) ─────────────────────────
   const midi = function (m) { return 440 * Math.pow(2, (m - 69) / 12); };
+  /** ความยาว 1 step (เขบ็ต 1 ชั้น) เป็นวินาที */
+  const stepSec = function (song) { return 60 / song.bpm / 2; };
 
+  let songId = 'menu';
+  let tempoMul = 1;
   let musicTimer = null;
   let nextTime = 0;
   let stepIdx = 0;
   let trackEl = null; // <audio> ของไฟล์เพลงสเตจ
 
+  /** สร้างเสียงของ step ที่ i ที่เวลา t (ใช้ทั้งตอนเล่นจริงและตอน render ไฟล์) */
+  function playStep(song, i, t, step, bus) {
+    CQ.songStep(song, i).forEach(function (n) {
+      toneAt(t, midi(n.midi), step * n.len, { type: n.type, vol: n.vol, bus: bus });
+    });
+  }
+
   function scheduleMusic() {
+    const song = CQ.SONGS[songId];
+    const step = stepSec(song) / tempoMul;
     while (nextTime < ac.currentTime + 0.2) {
-      const m = MELODY[stepIdx];
-      if (m) toneAt(nextTime, midi(m), STEP * 0.9, { type: 'square', vol: 0.06, bus: musicBus });
-      const bar = Math.floor(stepIdx / 8);
-      const beat = stepIdx % 8;
-      if (beat % 2 === 0) {
-        const r = ROOTS[bar] + (beat === 2 || beat === 6 ? 7 : 0);
-        toneAt(nextTime, midi(r), STEP * 1.6, { type: 'triangle', vol: 0.22, bus: musicBus });
-      }
-      nextTime += STEP;
-      stepIdx = (stepIdx + 1) % MELODY.length;
+      playStep(song, stepIdx, nextTime, step, musicBus);
+      nextTime += step;
+      stepIdx = (stepIdx + 1) % song.steps;
     }
+  }
+
+  /** เล่นเพลง loops รอบลง AudioBuffer (ใช้ทำไฟล์ให้ฟังนอกเกม) ความดังก่อนคูณ MUSIC_VOL */
+  function renderSong(id, loops) {
+    const song = CQ.SONGS[id];
+    const step = stepSec(song);
+    const total = song.steps * loops;
+    const tail = Math.max.apply(null, song.voices.map(function (v) { return v.len; })) * step;
+    const rate = 44100;
+    const off = new root.OfflineAudioContext(1, Math.ceil((total * step + tail) * rate), rate);
+    for (let i = 0; i < total; i++) playStep(song, i % song.steps, i * step, step, off.destination);
+    return off.startRendering();
   }
 
   function syncTrack() {
@@ -273,10 +277,20 @@
     if (p && p.catch) p.catch(function () { /* เบราว์เซอร์บล็อกเล่นอัตโนมัติ ไม่มีเพลงในรอบนี้ */ });
   }
 
-  /** เริ่มเพลง: ระบุ src = เล่นไฟล์เพลง (ต่อจากตำแหน่งเดิมถ้าเพิ่งหยุดชั่วคราว) ไม่ระบุ = เพลงสังเคราะห์ */
-  function startMusic(src) {
+  /**
+   * เริ่มเพลง: ระบุ src = เล่นไฟล์เพลง (ต่อจากตำแหน่งเดิมถ้าเพิ่งหยุดชั่วคราว)
+   * ไม่ระบุ = เพลงสังเคราะห์ id จาก CQ.SONGS (ค่าเริ่มต้น 'menu') เพลงเดิมเล่นต่อจากเดิม เปลี่ยนเพลงเริ่มจากต้น
+   */
+  function startMusic(src, id) {
     if (src) { startTrack(src); return; }
-    if (!ac || musicTimer) return;
+    if (!ac) return;
+    id = id || 'menu';
+    if (id !== songId) {
+      songId = id;
+      stepIdx = 0;
+      // ถ้าเพลงเก่ายังเล่นอยู่ scheduleMusic รอบถัดไปจะต่อเพลงใหม่ตรงจังหวะที่ nextTime พอดี
+    }
+    if (musicTimer) return;
     nextTime = ac.currentTime + 0.06;
     musicTimer = setInterval(scheduleMusic, 50);
     scheduleMusic();
@@ -294,7 +308,7 @@
 
   /** เร่ง/ผ่อนจังหวะเพลง (ใช้ตอนได้ดาว) */
   function setTempo(mul) {
-    STEP = BASE_STEP / (mul || 1);
+    tempoMul = mul || 1;
   }
 
   function setSfx(on) {
@@ -316,8 +330,10 @@
     startMusic: startMusic,
     stopMusic: stopMusic,
     setTempo: setTempo,
+    renderSong: renderSong,
     setSfx: setSfx,
     setMusic: setMusic,
+    get songId() { return songId; },
     get sfxOn() { return sfxOn; },
     get musicOn() { return musicOn; }
   };
