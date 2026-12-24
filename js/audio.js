@@ -192,6 +192,25 @@
       noise(0.2, 0.14, 1600);
       tone(330, 0.25, { type: 'sine', vol: 0.12, slide: 140 });
     },
+    // ราชาฟักทอง: หัวเราะ "ฮะ ฮะ ฮะ" ก่อนเรียกฟักทอง
+    kingLaugh: function () {
+      [0, 0.14, 0.28, 0.42].forEach(function (d, i) { tone(230 - i * 22, 0.11, { type: 'sawtooth', vol: 0.12, slide: 150 - i * 14, delay: d }); });
+    },
+    // ราชาฟักทองลงกระแทกพื้น
+    kingSlam: function () {
+      tone(95, 0.35, { type: 'triangle', vol: 0.4, slide: 38 });
+      noise(0.3, 0.3, 600);
+    },
+    // โล่ของราชาฟักทอง: แตก (แก้วร่วง) / กลับมา / กันกระสุน (แก๊ง)
+    shieldBreak: function () {
+      noise(0.28, 0.24, 6000);
+      [1760, 1319, 988, 659].forEach(function (f, i) { tone(f, 0.16, { type: 'triangle', vol: 0.2, delay: i * 0.05 }); });
+    },
+    shieldUp: function () { tone(294, 0.4, { type: 'sine', vol: 0.18, slide: 880 }); },
+    shieldBlock: function () {
+      tone(1480, 0.1, { type: 'square', vol: 0.06, slide: 1180 });
+      tone(740, 0.14, { type: 'triangle', vol: 0.16 });
+    },
     timeup: function () {
       [784, 659, 523].forEach(function (f, i) { tone(f, 0.16, { type: 'triangle', vol: 0.28, delay: i * 0.13 }); });
       tone(392, 0.6, { vol: 0.12, delay: 0.39 });

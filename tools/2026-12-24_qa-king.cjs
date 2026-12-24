@@ -1,8 +1,10 @@
 /* QA บอสราชาฟักทอง (สเตจ 4) ในเบราว์เซอร์จริง (Playwright Chromium)
- *   node tools/2026-12-24_qa-king.cjs [phase]      phase: visual (ค่าเริ่มต้น)
+ *   node tools/2026-12-24_qa-king.cjs [phase]      phase: visual (ค่าเริ่มต้น) | fight
  *   visual: วาง state บอส/โล่/คลื่นเอง แล้วตรวจภาพที่ 1366×768, 390×844, 844×390
+ *           หลังวาง state แล้วไม่เดินเกมอีก ภาพจึงไม่โดน main.js แก้
+ *   fight:  เล่นห้องบอสผ่าน main.js จริงด้วยคีย์บอร์ด/คลิกจริง (วาง state เฉพาะตอนจัดฉาก)
  *   QA_PORT (ค่าเริ่มต้น 8021) / QA_OUT=<โฟลเดอร์ screenshot> / QA_DPR (ค่าเริ่มต้น 1)
- * นาฬิกาของหน้าเว็บอยู่ในมือสคริปต์: หลังวาง state แล้วไม่เดินเกมอีก ภาพจึงไม่โดน main.js แก้
+ * นาฬิกาของหน้าเว็บอยู่ในมือสคริปต์ และ fight ใช้ Math.random ที่มี seed ผลจึงซ้ำได้ทุกรอบไม่ขึ้นกับความเร็วเครื่อง
  * มี assertion ไหน FAIL จะจบด้วย exit code 1 (phase ที่ไม่รู้จักจบด้วย 2)
  * Tooling only: no runtime dependency for the game.
  */
@@ -335,7 +337,569 @@ async function visual(browser) {
   console.log('screenshots: ' + SHOTS);
 }
 
-const PHASES = { visual: visual };
+// ── fight ───────────────────────────────────────────────────────
+const MSG = {
+  wake: 'ราชาฟักทองตื่นแล้ว! สลับสวิตช์เพื่อทำลายโล่',
+  block: 'โล่กันกระสุนไว้! สลับสีบล็อกให้ตรงกับโล่',
+  open: 'โล่แตกแล้ว! ยิงเลย',
+  angry: 'ราชาฟักทองโกรธแล้ว!',
+  down: 'ปราบราชาฟักทองได้แล้ว!'
+};
+const FAR = 1e9; // พักท่าโจมตีไว้ (ตั้ง boss.rest) ตอนตรวจเรื่องอื่น
+
+/** Math.random แบบมี seed (บอสเดินสุ่ม) */
+function seedRandom(seed) {
+  let s = seed >>> 0 || 1;
+  window.__seed = v => { s = v >>> 0 || 1; };
+  Math.random = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+}
+
+/** เปิดหน้าแรกแล้วเลือกสเตจ 4: o = { id: ตัวละคร, store: localStorage ที่ใส่ไว้ก่อน, custom: ใช้ ?seed= (ไม่บันทึกสถิติ) } */
+async function openMenu(browser, o) {
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, deviceScaleFactor: DPR });
+  await context.addInitScript(freezeClock);
+  await context.addInitScript(seedRandom, 20261224);
+  await context.addInitScript(kv => { for (const k in kv) localStorage.setItem(k, kv[k]); }, Object.assign({ 'coinquest.char': o.id || 'bobo' }, o.store));
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push('pageerror: ' + e.message));
+  page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') errors.push('console: ' + m.text()); });
+  await page.goto('http://127.0.0.1:' + PORT + '/' + (o.custom === false ? '' : '?seed=qa-king'), { waitUntil: 'networkidle' });
+  // จดเสียงและข้อความที่เกมเรียกจริง
+  await page.evaluate(() => {
+    window.__sfx = []; window.__toasts = [];
+    const sfx = CQ.Audio.sfx;
+    Object.keys(sfx).forEach(k => { const f = sfx[k]; sfx[k] = function () { window.__sfx.push(k); return f.apply(this, arguments); }; });
+    new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => window.__toasts.push(n.textContent)))).observe(document.getElementById('toast'), { childList: true });
+  });
+  await page.locator('.stage-haunted').click();
+  await step(page, 2);
+  return { context, page, errors };
+}
+
+async function openFight(browser, o) {
+  const h = await openMenu(browser, o);
+  await h.page.locator(o.mode === 'timed' ? '#btn-timed' : '#btn-normal').click();
+  await step(h.page, 10);
+  return h;
+}
+
+const step = (page, n) => page.evaluate(n => window.__step(n), n);
+
+/** เดินเกมทีละเฟรมจน cond(g, arg) เป็นจริง หรือครบ max เฟรม (60 เฟรม = 1 วินาทีในเกม) */
+const until = (page, cond, max, arg) => page.evaluate(([src, max, arg]) => {
+  const f = (0, eval)('(' + src + ')');
+  for (let i = 0; ; i++) {
+    if (f(CQ.debug.game, arg)) return true;
+    if (i >= max) return false;
+    window.__step(1);
+  }
+}, [String(cond), max, arg]);
+
+/** กดปุ่มจริงค้างไว้จนเงื่อนไขเป็นจริง แล้วปล่อย */
+async function hold(page, keys, cond, max, arg) {
+  for (const k of keys) await page.keyboard.down(k);
+  const ok = await until(page, cond, max, arg);
+  for (const k of keys) await page.keyboard.up(k);
+  return ok;
+}
+
+/** เล่นทีละเฟรม: think(g, arg) ในหน้าเว็บบอกปุ่มที่ต้องกด (null = พอแล้ว) แล้วกดคีย์บอร์ดจริงตามนั้น */
+async function steer(page, think, max, arg) {
+  const down = new Set();
+  let done = false;
+  for (let i = 0; i <= max && !done; i++) {
+    const want = await page.evaluate(([src, arg]) => (0, eval)('(' + src + ')')(CQ.debug.game, arg), [String(think), arg]);
+    done = want === null;
+    for (const k of [...down]) if (done || !want.includes(k)) { await page.keyboard.up(k); down.delete(k); }
+    if (done) break;
+    for (const k of want) if (!down.has(k)) { await page.keyboard.down(k); down.add(k); }
+    await step(page, 1);
+  }
+  for (const k of down) await page.keyboard.up(k);
+  return done;
+}
+
+/** ขั้นตอนที่ต้องสำเร็จก่อนไปต่อ: ไม่สำเร็จ = หยุดฉากนั้น (นับเป็น FAIL) */
+function need(what, ok) { if (!ok) throw new Error('ไปต่อไม่ได้: ' + what); }
+
+/** พิกัดในห้องบอส (px): col = ช่องนับจากขอบซ้ายห้อง */
+const roomX = (page, col) => page.evaluate(col => { const r = CQ.debug.game.lv.rooms; return (r[r.length - 1].tx0 + col) * CQ.PHYS.T; }, col);
+
+/** จัดฉาก: วางผู้เล่นยืนโดยกึ่งกลางอยู่ที่ x และเท้าอยู่ที่ขอบบนของแถว row (14 = พื้นห้อง) */
+const place = (page, x, row) => page.evaluate(([x, row]) => {
+  const p = CQ.debug.game.player;
+  p.x = x - p.w / 2; p.y = (row === undefined ? 14 : row) * CQ.PHYS.T - p.h; p.vx = 0; p.vy = 0; p.ride = null; p.onGround = true;
+}, [x, row === undefined ? 14 : row]);
+
+const setBoss = (page, patch) => page.evaluate(patch => { Object.assign(CQ.debug.game.boss, patch); }, patch);
+
+const read = page => page.evaluate(() => {
+  const g = CQ.debug.game, b = g.boss, p = g.player;
+  return {
+    state: CQ.debug.state, time: g.time, deaths: g.deaths, sw: g.lv.sw, pending: g.lv.swPending.size, defeated: g.bossDefeated,
+    hp: p.hp, guard: p.guard, invuln: p.invuln, x: p.x + p.w / 2, feet: p.y + p.h, onGround: p.onGround,
+    boss: { state: b.state, hp: b.hp, x: b.x, w: b.w, t: b.t, shield: b.shield, openT: b.openT, stunT: b.stunT, act: b.act, angered: b.angered, dead: b.dead, dropped: b.dropped },
+    fires: g.fires.length, waves: (g.waves || { length: -1 }).length, summoned: g.enemies.filter(e => e.summoned).length,
+    coins: g.coins.filter(c => c.boss && !c.hidden && !c.taken).length
+  };
+});
+
+const heard = (page, name) => page.evaluate(n => window.__sfx.filter(s => s === n).length, name);
+const said = (page, msg) => page.evaluate(m => window.__toasts.filter(t => t === m).length, msg);
+
+/** เดินด้วยคีย์บอร์ดจนกึ่งกลางตัวถึง x แล้วหยุดนิ่ง */
+async function walkTo(page, x) {
+  const dir = await page.evaluate(x => { const p = CQ.debug.game.player; return Math.sign(x - p.x - p.w / 2) || 1; }, x);
+  need('เดินถึง ' + x, await hold(page, [dir > 0 ? 'ArrowRight' : 'ArrowLeft'], (g, [x, dir]) => (x - g.player.x - g.player.w / 2) * dir <= 9, 1200, [x, dir]));
+  need('หยุดนิ่ง', await until(page, g => g.player.vx === 0 && g.player.onGround, 90));
+}
+
+/** กระโดดจากพื้นขึ้นแท่นสี (ช่องซ้ายสุด col) แล้วไปยืนใต้สวิตช์กลางแท่น */
+async function mount(page, col) {
+  const x = await roomX(page, col);
+  await walkTo(page, x - 48);
+  need('ขึ้นแท่นคอลัมน์ ' + col, await hold(page, ['ArrowRight', 'Space'], (g) => g.player.onGround && g.player.y + g.player.h === 11 * CQ.PHYS.T, 90));
+  await walkTo(page, x + 48);
+}
+
+const awake = g => g.boss.state !== 'sleep';
+
+/** วางผู้เล่นหน้าบอสให้ตื่น แล้วพักท่าโจมตีไว้ */
+async function wakeCalm(page, col) {
+  await place(page, await roomX(page, col === undefined ? 24 : col));
+  need('บอสตื่น', await until(page, awake, 30));
+  await setBoss(page, { rest: FAR });
+}
+
+/** จัดฉากบอสโกรธ โล่แตก ใกล้แพ้ พร้อมลูกไฟ คลื่น และฟักทองที่บอสเรียกออกมาจริง */
+async function almostDead(page) {
+  await wakeCalm(page);
+  await setBoss(page, { angered: true, hp: 1, shield: null, openT: FAR, act: 'windCall', actT: 0.01 });
+  need('บอสเรียกฟักทอง', await until(page, g => g.enemies.some(e => e.summoned), 5));
+  await page.evaluate(() => {
+    const g = CQ.debug.game, k = g.boss;
+    k.rest = 1e9;
+    g.player.invuln = 1e9;
+    g.fires.push({ x: k.x - 60, y: k.y - 60, vx: 0, vy: 0, r: 8, kind: 'ghost', t: 0, life: 60 });
+    g.waves.push({ x: k.x + k.w, y: k.y + k.h, dir: 1, dist: 0, t: 0 });
+  });
+}
+
+async function menuScene(browser, tag) {
+  const old = { time: 61, deaths: 0 };
+  const store = {
+    'coinquest.best.v3': JSON.stringify(old), 'coinquest.timed.best.v1.bobo': JSON.stringify({ coins: 11 }),
+    'coinquest.forest.best.v2.normal.bobo': JSON.stringify({ time: 62 }), 'coinquest.forest.best.v1.timed.bobo': JSON.stringify({ coins: 12 }),
+    'coinquest.castle.best.v2.normal.bobo': JSON.stringify({ time: 63 }), 'coinquest.castle.best.v1.timed.bobo': JSON.stringify({ coins: 13 }),
+    'coinquest.haunted.best.v2.normal.bobo': JSON.stringify({ time: 64 }), 'coinquest.haunted.best.v1.timed.bobo': JSON.stringify({ coins: 14 })
+  };
+  const { context, page, errors } = await openMenu(browser, { store });
+  const desc = await page.locator('#desc-normal').textContent();
+  check(tag + 'menu says beat the boss and collect 45', desc === 'ชนะบอสและเก็บครบ 45 เหรียญ', desc);
+  const tip = await page.locator('#btn-timed').getAttribute('title');
+  check(tag + 'timed tooltip counts 45', tip === 'ใช้เหรียญชุดเดียวกับโหมดปกติ 45 เหรียญ', tip);
+  const lines = {};
+  for (const st of ['haunted', 'castle', 'forest', 'grassland']) {
+    await page.locator('.stage-' + st).click();
+    lines[st] = [await page.locator('#best-normal').textContent(), await page.locator('#best-timed').textContent()];
+  }
+  check(tag + 'old Stage 4 records are not shown', lines.haunted.join('') === '', lines);
+  check(tag + 'stages 1-3 still read their old record keys', JSON.stringify([lines.grassland, lines.forest, lines.castle]) === JSON.stringify([1, 2, 3].map(n => ['ดีที่สุด 01:0' + n + '.0', 'ดีที่สุด 1' + n + ' เหรียญ'])), lines);
+  await page.locator('.stage-castle').click();
+  await page.locator('#btn-normal').click();
+  await step(page, 5);
+  const castle = await page.evaluate(() => { const g = CQ.debug.game, B = CQ.Boss.BOSS; return g.boss.hp === B.HP && g.boss.w === B.W && !('shield' in g.boss); });
+  check(tag + 'castle still builds the turtle boss', castle);
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+/** โหม่งสวิตช์: Mew จากพื้นด้วยกระโดด 2 ชั้น ตัวอื่นขึ้นแท่นก่อน (col = ช่องซ้ายสุดของแท่นใต้สวิตช์) */
+async function bonk(page, id, col, want) {
+  if (id === 'mew') {
+    await walkTo(page, await roomX(page, col + 1.5));
+    const from = await read(page);
+    need('ยืนบนพื้นก่อนกระโดด', from.feet === 14 * 32);
+    await hold(page, ['Space'], g => g.player.vy > -80 && !g.player.onGround, 40);
+    await step(page, 1);
+    return hold(page, ['Space'], (g, want) => g.lv.sw === want, 60, want);
+  }
+  await mount(page, col);
+  return hold(page, ['Space'], (g, want) => g.lv.sw === want, 60, want);
+}
+
+async function shieldScene(browser, tag, id) {
+  const { context, page, errors } = await openFight(browser, { id });
+  const dmg = await page.evaluate(() => CQ.debug.game.char.shot.damage);
+  const g0 = await page.evaluate(() => ({ goal: CQ.debug.game.goal, w: CQ.debug.game.boss.w, kw: CQ.PumpkinKing.KING.W, id: CQ.debug.game.char.id }));
+  check(tag + 'goal is 45 and the boss is the king', g0.goal === 45 && g0.w === g0.kw && g0.id === id, g0);
+
+  // เดินเข้าไปจนบอสตื่น
+  await place(page, await roomX(page, 19));
+  const woke = await hold(page, ['ArrowRight'], awake, 240);
+  let s = await read(page);
+  check(tag + 'walking in wakes the king with the opposite shield', woke && s.sw === 'purple' && s.boss.shield === 'orange' && s.boss.hp === 46, s.boss);
+  check(tag + 'wake message', await said(page, MSG.wake) === 1);
+  await setBoss(page, { rest: FAR });
+
+  // ยิงโดนโล่
+  const blocked = await hold(page, ['KeyX'], () => window.__sfx.filter(x => x === 'shieldBlock').length >= 3, 600);
+  s = await read(page);
+  check(tag + 'shield blocks KeyX shots with a sound', blocked && s.boss.hp === 46, s.boss);
+  check(tag + 'block message appears only once', await said(page, MSG.block) === 1);
+  await until(page, g => g.shots.length === 0, 240);
+
+  const sides = [['purple platform', 6, 'orange', 'purple'], ['orange platform', 14, 'purple', 'orange']];
+  if (id === 'mew') sides.reverse(); // Mew โหม่งจากพื้นใต้แท่นที่โปร่งอยู่
+  for (let i = 0; i < 2; i++) {
+    const [name, col] = sides[i], want = i === 0 ? 'orange' : 'purple';
+    const before = await read(page);
+    const breaks = await heard(page, 'shieldBreak');
+    const flipped = await bonk(page, id, col, want);
+    s = await read(page);
+    check(tag + 'keyboard bonk under the ' + name + ' switch breaks the ' + want + ' shield', flipped && before.boss.shield === want && s.boss.shield === null && s.boss.openT > 5.9 && s.boss.stunT > 1.4, { before: before.boss, after: s.boss });
+    check(tag + 'shield break sound and message (' + want + ')', await heard(page, 'shieldBreak') === breaks + 1 && await said(page, MSG.open) === i + 1);
+    const t0 = s.time;
+    need('ลงยืน', await until(page, g => g.player.onGround, 120));
+    s = await read(page);
+    check(tag + 'player is not left inside a block after the switch (' + want + ')', s.pending === 0, s);
+    // วิ่งไปยิงด้วยคีย์บอร์ดก่อนโล่กลับ
+    await walkTo(page, (await read(page)).boss.x - 190);
+    const hit = await hold(page, ['KeyX'], (g, hp) => g.boss.hp < hp, 200, before.boss.hp);
+    s = await read(page);
+    check(tag + 'KeyX lowers the king HP while the shield is down (' + want + ')', hit && s.boss.hp === before.boss.hp - dmg, s.boss);
+    const back = await until(page, g => g.boss.shield !== null, 400);
+    s = await read(page);
+    check(tag + 'shield returns after 6 s in the opposite colour (' + want + ')', back && Math.abs(s.time - t0 - 6) < 0.05 && s.boss.shield !== s.sw && await heard(page, 'shieldUp') === i + 1, { dt: s.time - t0, shield: s.boss.shield, sw: s.sw });
+  }
+  if (id === 'aclaire') {
+    await place(page, (await read(page)).boss.x - 60);
+    const guarded = await hold(page, ['ArrowRight'], g => g.player.guard === 0, 200);
+    s = await read(page);
+    check(tag + 'Aclaire guard absorbs the first touch', guarded && s.hp === 5 && s.invuln > 4.9, s);
+  }
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+async function damageScene(browser, tag) {
+  const { context, page, errors } = await openFight(browser, { id: 'bobo' });
+  await wakeCalm(page);
+  const heal = () => page.evaluate(() => { const p = CQ.debug.game.player; p.hp = 5; p.invuln = 0; });
+  let s;
+
+  // ชนตัวบอส: เดินเข้าหาบอสตลอด เสียขีดที่สองได้หลังอมตะหมดเท่านั้น
+  await place(page, (await read(page)).boss.x - 40);
+  await heal();
+  const chase = (g, hp) => g.player.hp <= hp ? null : [g.player.x + g.player.w / 2 < g.boss.x + g.boss.w / 2 ? 'ArrowRight' : 'ArrowLeft'];
+  const t1 = await steer(page, chase, 120, 4);
+  const a = await read(page);
+  const t2 = await steer(page, chase, 400, 3);
+  const b = await read(page);
+  check(tag + 'touching the king costs 1 HP at a time, 1.5 s apart', t1 && t2 && a.hp === 4 && b.hp === 3 && Math.abs(a.invuln - 1.5) < 0.02 && b.time - a.time >= 1.48 && b.time - a.time < 3, { a, b });
+
+  // ลูกไฟผี 3 ลูกจากท่าจริง
+  await place(page, await roomX(page, 22));
+  await until(page, g => g.player.onGround && g.player.vx === 0, 60);
+  await heal();
+  await setBoss(page, { act: 'windFire', actT: 0.05 });
+  const spat = await until(page, g => g.fires.length === 3, 20);
+  await setBoss(page, { rest: FAR });
+  const burned = await until(page, g => g.player.hp < 5, 300);
+  s = await read(page);
+  check(tag + 'ghost fire costs 1 HP', spat && burned && s.hp === 4 && s.invuln > 1.45, s);
+  await until(page, g => g.fires.length === 0, 400);
+
+  // ทุบพื้นจริง: ลงแล้วเกิดคลื่นสองทาง
+  await place(page, await roomX(page, 22));
+  await until(page, g => g.player.onGround && g.player.vx === 0, 60);
+  await heal();
+  await setBoss(page, { act: 'windSlam', actT: 0.05 });
+  const slam = await until(page, g => g.waves.length === 2, 120);
+  await setBoss(page, { rest: FAR });
+  check(tag + 'slam makes two waves with a sound', slam && await heard(page, 'kingSlam') === 1);
+  const washed = await until(page, g => g.player.hp < 5, 200);
+  s = await read(page);
+  check(tag + 'slam wave costs 1 HP', washed && s.hp === 4 && s.invuln > 1.45, s);
+  check(tag + 'waves end by themselves', await until(page, g => g.waves.length === 0, 200) && (await read(page)).hp === 4);
+
+  // คลื่นเดียวกัน: ยืนบนพื้นโดน ยืนบนแท่นส้มไม่โดน (คลื่นของบอสไปไม่ถึงแท่น จึงวางคลื่นเอง)
+  for (const [name, row, want] of [['floor', 14, 4], ['orange platform', 11, 5]]) {
+    await page.evaluate(() => CQ.Switches.setState(CQ.debug.game.lv, 'orange', []));
+    await place(page, await roomX(page, 15.5), row);
+    await until(page, g => g.player.onGround && g.player.vx === 0, 60);
+    await heal();
+    const x = await roomX(page, 18.5);
+    await page.evaluate(x => CQ.debug.game.waves.push({ x: x, y: 14 * 32, dir: -1, dist: 0, t: 0 }), x);
+    let passed = false;
+    for (let i = 0; i < 100 && !passed; i++) { await step(page, 1); passed = await page.evaluate(x => CQ.debug.game.waves.some(w => w.x < x), await roomX(page, 14)); }
+    s = await read(page);
+    check(tag + 'wave passing a player on the ' + name + ' leaves ' + want + ' HP', passed && s.hp === want, s);
+    await until(page, g => g.waves.length === 0, 200);
+  }
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+async function summonScene(browser, tag) {
+  const { context, page, errors } = await openFight(browser, { id: 'bobo' });
+  await wakeCalm(page);
+  await setBoss(page, { angered: true, hp: 20, shield: 'orange' });
+  const bad = await page.evaluate(() => {
+    const g = CQ.debug.game, k = g.boss, p = g.player, T = CQ.PHYS.T, room = g.lv.rooms[g.lv.rooms.length - 1], bad = [];
+    let n = 0;
+    for (const kx of [k.minX, (k.minX + k.maxX) / 2, k.maxX]) {
+      for (let px = (room.tx0 + 2) * T; px < (room.tx1 + 1) * T - 10; px += 20) {
+        g.enemies = g.enemies.filter(e => !e.summoned);
+        Object.assign(k, { x: kx, walkTo: kx, act: 'windCall', actT: 0.001, rest: 1e9 });
+        Object.assign(p, { x: px - p.w / 2, y: 14 * T - p.h, vx: 0, vy: 0, invuln: 1e9 });
+        window.__step(1);
+        const list = g.enemies.filter(e => e.summoned), e = list[0];
+        const cx = e && e.x + e.w / 2, d = e && Math.abs(cx - p.x - p.w / 2), kc = k.x + k.w / 2;
+        // โผล่ชิดข้างบอสเสมอ ยกเว้นผู้เล่นทับตัวบอสจนทั้งสองข้างใกล้เกินไป
+        const beside = Math.abs(Math.abs(cx - kc) - 60) < 2 || Math.abs(px - kc) < 70;
+        n++;
+        if (list.length !== 1 || e.kind !== 'phop' || e.x < room.tx0 * T || e.x + e.w > (room.tx1 + 1) * T || Math.abs(e.y + e.h - 14 * T) > 1 || d < 4 * T - 1 || !beside) bad.push({ kx, px, x: cx, d, count: list.length });
+      }
+    }
+    return { n, bad: bad.slice(0, 5) };
+  });
+  check(tag + 'summoned pumpkins appear beside the king on the room floor, 4+ tiles from the player', bad.n > 150 && bad.bad.length === 0, bad);
+  check(tag + 'summon plays the laugh', await until(page, g => { g.boss.count = 2; g.boss.rest = 0; return g.boss.act === 'windCall'; }, 200) && await heard(page, 'kingLaugh') > 0);
+
+  // ปล่อยบอสโกรธสู้เอง 40 วินาที
+  const run = await page.evaluate(() => {
+    const g = CQ.debug.game, seen = new Set();
+    let most = 0;
+    g.enemies = g.enemies.filter(e => !e.summoned);
+    g.boss.rest = 0;
+    for (let i = 0; i < 2400; i++) {
+      g.player.invuln = 1e9;
+      window.__step(1);
+      const live = g.enemies.filter(e => e.summoned && !e.dead);
+      live.forEach(e => seen.add(e));
+      most = Math.max(most, live.length);
+    }
+    return { most, seen: seen.size };
+  });
+  check(tag + 'never more than 2 summoned pumpkins alive', run.most === 2 && run.seen === 2, run);
+
+  // ฟักทองที่บอสเรียกทับแท่นที่โปร่งอยู่ตอนสลับ: บล็อกรอจนตัวพ้นก่อนจึงทึบ
+  const pend = await page.evaluate(() => {
+    const g = CQ.debug.game, T = CQ.PHYS.T, tx = g.lv.rooms[g.lv.rooms.length - 1].tx0 + 15, i = 11 * g.lv.w + tx;
+    const e = g.enemies.find(e => e.summoned);
+    CQ.Switches.setState(g.lv, 'purple', []);
+    Object.assign(e, { x: tx * T + 2, y: 11 * T + 2, vx: 0, vy: 0, onGround: false });
+    Object.assign(g.player, { x: (tx - 1) * T + 38, y: 8 * T + 12, vx: 0, vy: -300 });
+    g.swCD = 0;
+    for (let n = 0; n < 6 && g.lv.sw === 'purple'; n++) window.__step(1);
+    const held = g.lv.sw === 'orange' && g.lv.swPending.has(i);
+    for (let n = 0; n < 60; n++) window.__step(1);
+    return { held, solidLater: CQ.World.isSolid(g.lv, tx, 11), feet: e.y + e.h };
+  });
+  check(tag + 'a switch does not trap a summoned pumpkin in a block', pend.held && pend.solidLater && pend.feet > 12 * 32, pend);
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+/** บอสต้องกลับไปหลับเหมือนเริ่มใหม่ และไม่มีของค้าง */
+const fresh = s => s.boss.state === 'sleep' && s.boss.hp === 46 && s.boss.shield === null && !s.boss.angered && !s.defeated && s.fires === 0 && s.waves === 0 && s.summoned === 0;
+
+async function resetScene(browser, tag) {
+  const { context, page, errors } = await openFight(browser, { id: 'bobo' });
+  // แตะเช็กพอยต์หน้าห้องด้วยการเดินจริง
+  await place(page, await roomX(page, 1.5));
+  await walkTo(page, await roomX(page, 4.5));
+  const cp = await page.evaluate(() => { const g = CQ.debug.game, c = g.lv.checkpoints; return { tx: c[c.length - 1].tx, room: g.lv.rooms[g.lv.rooms.length - 1].tx0, saved: g.respawn.tx }; });
+  check(tag + 'room 7 checkpoint is saved', cp.tx >= cp.room && cp.saved === cp.tx, cp);
+
+  for (const how of ['menu', 'death']) {
+    await almostDead(page);
+    await setBoss(page, { hp: 20 });
+    const before = await read(page);
+    need('มีลูกไฟ คลื่น และฟักทองก่อนรีเซ็ต', before.fires > 0 && before.waves > 0 && before.summoned > 0 && before.boss.hp === 20);
+    if (how === 'menu') {
+      await page.evaluate(() => { CQ.debug.game.player.hp = 3; });
+      await page.keyboard.press('KeyP');
+      await page.locator('#btn-checkpoint').click();
+    } else {
+      await page.evaluate(() => { const p = CQ.debug.game.player; p.hp = 1; p.invuln = 0; });
+      need('ตาย', await hold(page, ['ArrowRight'], g => g.deathAnim !== null, 300));
+      need('เกิดใหม่', await until(page, g => g.deathAnim === null, 120));
+    }
+    await step(page, 2);
+    const s = await read(page);
+    check(tag + how + ' reset: king asleep at 46 HP, no fires, waves or summoned pumpkins', fresh(s) && Math.abs(s.x - cp.tx * 32 - 16) < 2, s);
+    if (how === 'menu') check(tag + 'returning to the checkpoint is not a death and keeps HP', s.deaths === before.deaths && s.hp === 3, s);
+    else check(tag + 'dying counts once and refills HP', s.deaths === before.deaths + 1 && s.hp === 5, s);
+    await step(page, 120);
+    check(tag + how + ' reset: king stays asleep at the checkpoint', fresh(await read(page)));
+  }
+  // หลังรีเซ็ต = ไฟต์ใหม่ ข้อความโล่กันกระสุนบอกอีกครั้ง
+  for (let i = 1; i <= 2; i++) {
+    await wakeCalm(page);
+    const n = await said(page, MSG.block);
+    await hold(page, ['ArrowRight', 'KeyX'], g => window.__sfx.filter(x => x === 'shieldBlock').length >= 2, 120);
+    check(tag + 'block message is told again in a new fight (' + i + ')', await said(page, MSG.block) === n + 1);
+    await page.evaluate(() => { window.__sfx.length = 0; });
+    await page.keyboard.press('KeyP');
+    await page.locator('#btn-checkpoint').click();
+    await step(page, 2);
+  }
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+async function lateDeathScene(browser, tag) {
+  const { context, page, errors } = await openFight(browser, { id: 'bobo' });
+  await almostDead(page);
+  need('บอสแพ้', await hold(page, ['ArrowRight', 'KeyX'], g => g.boss.dead, 300));
+  const down = await read(page);
+  check(tag + 'defeat clears fires, waves and summoned pumpkins', down.defeated && down.fires === 0 && down.waves === 0 && down.summoned === 0, down);
+  check(tag + 'defeat message', await said(page, MSG.down) === 1);
+  // ลูกไฟผี (เหมือนของฟักทองยิงไฟ) โดนผู้เล่นที่เหลือ 1 ขีดระหว่างบอสระเบิด
+  await page.evaluate(() => {
+    const g = CQ.debug.game, p = g.player;
+    p.hp = 1; p.invuln = 0;
+    g.fires.push({ x: p.x + p.w / 2, y: p.y + 14, vx: 0, vy: 0, r: 8, kind: 'ghost', t: 0, life: 5 });
+  });
+  need('ตาย', await until(page, g => g.deathAnim !== null, 10));
+  const mid = await read(page);
+  check(tag + 'player dies while the king is exploding', mid.boss.dead && !mid.boss.dropped && mid.deaths === 1 && mid.coins === 0, mid);
+  need('เกิดใหม่', await until(page, g => g.deathAnim === null, 120));
+  const dropped = await until(page, g => g.boss.dropped, 120);
+  await step(page, 300);
+  const s = await read(page);
+  check(tag + 'king does not come back and drops 5 coins', dropped && s.boss.dead && s.defeated && s.coins === 5, s);
+  check(tag + 'coins drop exactly once', (await said(page, 'ได้เหรียญจากบอส 5 เหรียญ! เก็บให้ครบ')) === 1);
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+/**
+ * Bobo เริ่มชิดผนังขวาหลังบอสที่ตื่นแล้ว: เดินซ้ายเมื่อมีช่อง ลอดใต้ตอนบอสลอย หรือกระโดดข้ามตอนบอสยืน
+ * ยอมเจ็บได้ แต่ต้องออกมาก่อนพลังหมด เล่นหลาย seed เพราะบอสเดินสุ่ม
+ */
+async function behindScene(browser, tag) {
+  const { context, page, errors } = await openFight(browser, { id: 'bobo' });
+  // slam = บอสโกรธและกำลังจะทุบพื้นใส่ผู้เล่นทันที
+  for (const [seed, slam] of [[1, false], [7, false], [42, true], [1224, true], [90210, true]]) {
+    await page.keyboard.press('KeyP');
+    await page.locator('#btn-restart').click();
+    await page.evaluate(seed => {
+      const g = CQ.debug.game, p = g.player;
+      window.__seed(seed);
+      p.x = g.lv.w * 32 - p.w; p.y = 14 * 32 - p.h; p.vx = 0; p.vy = 0;
+    }, seed);
+    need('บอสตื่น', await until(page, awake, 10));
+    if (slam) await setBoss(page, { hp: 20, angered: true, count: 1, rest: 0 });
+    const start = await read(page);
+    need('บอสอยู่ซ้ายของผู้เล่น', start.boss.x + start.boss.w < start.x);
+    const out = await steer(page, g => {
+      const p = g.player, k = g.boss;
+      if (g.deaths || p.x + p.w < k.x) return null;
+      const under = k.floorY - k.y > 34; // บอสลอยสูงพอให้ลอด
+      const gap = p.x - (k.x + k.w);     // ระยะจากหลังบอส
+      if (under) return ['ArrowLeft'];
+      if (!p.onGround) return p.vy < 0 ? ['ArrowLeft', 'Space'] : ['ArrowLeft'];
+      if (k.act !== 'air' && gap < 34) return ['ArrowLeft', 'Space']; // ชิดหลังบอส: กระโดดข้าม
+      return gap > 40 ? ['ArrowLeft'] : [];
+    }, 1200);
+    const end = await read(page);
+    check(tag + 'Bobo gets out from behind the king alive (seed ' + seed + (slam ? ', slam' : '') + ')', out && end.deaths === 0 && end.hp > 0 && end.x < end.boss.x, end);
+    console.log('      [behind] seed ' + seed + ': ' + (end.time - start.time).toFixed(1) + ' s, HP ' + end.hp + '/5');
+  }
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+async function pauseScene(browser, tag) {
+  const { context, page, errors } = await openFight(browser, { id: 'bobo' });
+  await wakeCalm(page);
+  await setBoss(page, { act: 'windSlam', actT: 0.05 });
+  need('บอสลอย', await until(page, g => g.boss.act === 'air', 20));
+  for (const how of ['key', 'hidden tab']) {
+    const before = await page.evaluate(() => ({ t: CQ.debug.game.boss.t, y: CQ.debug.game.boss.y }));
+    if (how === 'key') await page.keyboard.press('KeyP');
+    else await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete document.hidden;
+    });
+    await step(page, 180);
+    const held = await page.evaluate(() => ({ t: CQ.debug.game.boss.t, y: CQ.debug.game.boss.y, state: CQ.debug.state }));
+    check(tag + '3 s pause (' + how + ') freezes the king', held.state === 'paused' && held.t === before.t && held.y === before.y, { before, held });
+    await page.keyboard.press('KeyP');
+    await step(page, 1);
+    const after = await page.evaluate(() => ({ t: CQ.debug.game.boss.t, state: CQ.debug.state }));
+    check(tag + 'resume (' + how + ') continues without a time jump', after.state === 'playing' && after.t > held.t && after.t - held.t < 0.04, { held, after });
+  }
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+async function winScene(browser, tag, mode) {
+  const old = { 'coinquest.haunted.best.v2.normal.bobo': '{"time":9,"deaths":0}', 'coinquest.haunted.best.v1.timed.bobo': '{"coins":40,"left":99}' };
+  const { context, page, errors } = await openFight(browser, { id: 'bobo', mode, store: old, custom: false });
+  check(tag + 'goal is 45', await page.evaluate(() => CQ.debug.game.goal) === 45);
+  // จัดฉาก: เก็บเหรียญนอกห้องบอสไว้แล้ว
+  await page.evaluate(() => { const g = CQ.debug.game; g.coins.forEach(c => { if (!c.boss) { c.taken = true; g.collected++; } }); });
+  // ผ่านครึ่งพลังจริงหนึ่งครั้งก่อน
+  await wakeCalm(page);
+  await setBoss(page, { shield: null, openT: FAR, hp: 24 });
+  need('โกรธ', await hold(page, ['ArrowRight', 'KeyX'], g => g.boss.angered, 300));
+  let s = await read(page);
+  check(tag + 'half HP makes the king angry and shielded', s.boss.hp === 23 && s.boss.shield !== null && await said(page, MSG.angry) === 1, s.boss);
+  await almostDead(page);
+  need('บอสแพ้', await hold(page, ['ArrowRight', 'KeyX'], g => g.boss.dead, 300));
+  need('เหรียญออก', await until(page, g => g.boss.dropped, 120));
+  await step(page, 60);
+  // เก็บเหรียญบอสด้วยคีย์บอร์ด
+  need('เก็บครบ', await steer(page, g => {
+    if (CQ.debug.state !== 'playing') return null;
+    const p = g.player, x = p.x + p.w / 2;
+    const c = g.coins.filter(c => !c.taken).sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x))[0];
+    const keys = c.x > x + 6 ? ['ArrowRight'] : c.x < x - 6 ? ['ArrowLeft'] : [];
+    if (c.y < p.y - 8 && Math.abs(c.x - x) < 40 && (p.onGround || p.vy < 0)) keys.push('Space');
+    return keys;
+  }, 1500));
+  need('หน้าสรุปผล', await until(page, () => CQ.debug.state === 'won', 200));
+  const sub = await page.locator('#win-sub').textContent();
+  check(tag + 'result screen says the boss was beaten', sub.includes('ปราบบอส'), sub);
+  const saved = await page.evaluate(() => Object.assign({}, localStorage));
+  const key = mode === 'timed' ? 'coinquest.haunted.best.v2.timed.bobo' : 'coinquest.haunted.best.v3.normal.bobo';
+  const rec = JSON.parse(saved[key] || 'null');
+  check(tag + 'record saved at ' + key, !!rec && (mode === 'timed' ? rec.coins === 45 : rec.time > 0), rec);
+  check(tag + 'daily record uses the same version', !!saved[key.replace('.best.', '.daily.')]);
+  check(tag + 'old v2/v1 records are untouched', Object.keys(old).every(k => saved[k] === old[k]));
+  const mine = Object.keys(saved).filter(k => k.startsWith('coinquest.haunted.')).length;
+  check(tag + 'no other Stage 4 record keys are written', mine === 4, Object.keys(saved));
+  fs.mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: path.join(SHOTS, 'fight-win-' + mode + '.png') });
+
+  await step(page, 60);
+  await page.locator('#btn-again').click();
+  await step(page, 5);
+  s = await read(page);
+  check(tag + 'replay starts with a sleeping king at full HP', s.state === 'playing' && fresh(s) && s.coins === 0 && s.deaths === 0, s);
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+async function fight(browser) {
+  const scenes = [
+    ['menu', menuScene], ['bobo', shieldScene, 'bobo'], ['mew', shieldScene, 'mew'], ['aclaire', shieldScene, 'aclaire'],
+    ['damage', damageScene], ['summon', summonScene], ['reset', resetScene], ['late death', lateDeathScene],
+    ['behind', behindScene], ['pause', pauseScene], ['win normal', winScene, 'normal'], ['win timed', winScene, 'timed']
+  ];
+  // แต่ละฉากมี page ของตัวเองและรันพร้อมกัน ฉากที่ล้มกลางทาง = FAIL
+  await Promise.all(scenes.map(([name, run, arg]) => run(browser, '[' + name + '] ', arg).then(
+    () => check('[' + name + '] scene finished', true),
+    e => check('[' + name + '] scene finished', false, String(e && e.stack || e).split('\n').slice(0, 3).join(' | ')))));
+}
+
+const PHASES = { visual: visual, fight: fight };
 
 (async () => {
   if (!PHASES[phase]) {

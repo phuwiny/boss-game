@@ -3,9 +3,9 @@
  *   dark: วงแสง/หนาม/ขอบบล็อกสวิตช์/ฟักทองยิงไฟใต้ความมืด (QA_OUT เหมือน visual)
  *   perf: RAF p95 สเตจ 4 ≤ 1.2 × Castle ที่ 1366×768 และ 390×844 (CPU ช้า 4×) RAF ไม่ล็อก vsync
  *         QA_ROUNDS รอบ (ค่าเริ่มต้น 6) / QA_BUSY=<ms> ถ่วง render สเตจ 4 เพื่อตรวจว่า gate FAIL ได้จริง
- *   visual: QA_OUT=<โฟลเดอร์ screenshot> QA_BASE=<commit เทียบสเตจ 1–3, ค่าเริ่มต้น 3a7c233 = commit ก่อนเริ่มงานสเตจ 4 ทั้ง branch>
+ *   visual: QA_OUT=<โฟลเดอร์ screenshot> QA_BASE=<commit เทียบสเตจ 1–3, ค่าเริ่มต้น 9fe65bb = commit ก่อนเริ่มงานบอสและเพลงสเตจ 4>
  *   motion: motion v2 สเตจ 4 (ยืด/หด เอน ฝุ่น hit-stop วิญญาณ ฉากไหว) + สเตจ 1 ต้องตรงกับ QA_BASE ทุกพิกเซล (QA_OUT เหมือน visual)
- * เปิด static server ของตัวเองที่ 127.0.0.1:8001 ตรวจผ่าน CQ.debug.game + กดคีย์บอร์ด/คลิกจริง
+ * เปิด static server ของตัวเองที่ 127.0.0.1:QA_PORT (ค่าเริ่มต้น 8001) ตรวจผ่าน CQ.debug.game + กดคีย์บอร์ด/คลิกจริง
  * มี assertion ไหน FAIL จะจบด้วย exit code 1
  * Tooling only: no runtime dependency for the game.
  */
@@ -21,11 +21,12 @@ const { chromium } = playwright;
 const root = path.resolve(__dirname, '..');
 const phase = process.argv[2] || 'logic';
 const PHASES = ['logic', 'visual', 'dark', 'perf', 'motion', 'timed'];
-const URL_BASE = 'http://127.0.0.1:8001/?seed=qa-haunted';
-// visual/motion: สเตจ 1–3 ต้องตรงกับ commit ก่อนเริ่มงานสเตจ 4 ทุกพิกเซล (เสิร์ฟต้นไม้เก่าที่ /__baseline__/ ด้วย git show)
-// 3a7c233 = แผนงานสเตจ 4 (ก่อนแก้ main.js/world.js/render.js ใด ๆ ของ branch) — อย่าใช้ commit กลาง branch
-// เพราะจะซ่อนการเปลี่ยนแปลงของงานช่วงต้น (T1–T7) ที่อาจกระทบภาพสเตจ 1–3
-const BASE = process.env.QA_BASE || '3a7c233';
+const PORT = Number(process.env.QA_PORT || 8001);
+const ORIGIN = 'http://127.0.0.1:' + PORT;
+const URL_BASE = ORIGIN + '/?seed=qa-haunted';
+// visual/motion: สเตจ 1–3 ต้องตรงกับ commit ก่อนเริ่มงานบอสสเตจ 4 ทุกพิกเซล (เสิร์ฟต้นไม้เก่าที่ /__baseline__/ ด้วย git show)
+// อย่าใช้ commit กลาง branch เพราะจะซ่อนการเปลี่ยนแปลงของงานช่วงต้นที่อาจกระทบภาพสเตจ 1–3
+const BASE = process.env.QA_BASE || '9fe65bb';
 const SHOTS = process.env.QA_OUT || path.join(require('node:os').tmpdir(), 'cq-haunted-visual');
 
 let failed = 0;
@@ -55,7 +56,7 @@ function startServer() {
       res.end(data);
     });
   });
-  return new Promise(resolve => server.listen(8001, '127.0.0.1', () => resolve(server)));
+  return new Promise(resolve => server.listen(PORT, '127.0.0.1', () => resolve(server)));
 }
 
 /** เปิดเกมใหม่ เลือกสเตจแล้วกดเริ่มโหมดปกติ */
@@ -97,13 +98,13 @@ async function logic(browser) {
 
   // ── เมนู + เริ่มเกม ──
   const menu = await openStage(page, 'haunted');
-  check('menu: normal desc counts 40 fixed coins', menu.desc === 'เก็บให้ครบทั้ง 40 เหรียญในฉาก', menu.desc);
-  check('menu: timed tooltip uses the fixed coin set', menu.timedTitle === 'ใช้เหรียญชุดเดียวกับโหมดปกติ 40 เหรียญ', menu.timedTitle);
+  check('menu: normal desc asks for the boss and 45 coins', menu.desc === 'ชนะบอสและเก็บครบ 45 เหรียญ', menu.desc);
+  check('menu: timed tooltip uses the fixed coin set', menu.timedTitle === 'ใช้เหรียญชุดเดียวกับโหมดปกติ 45 เหรียญ', menu.timedTitle);
   const start = await page.evaluate(() => {
     const g = CQ.debug.game;
     return { goal: g.goal, items: g.items.map(i => i.type).sort(), hpMax: g.player.hpMax, hp: g.player.hp, sw: g.lv.sw, bossClass: document.body.classList.contains('boss-stage'), pumpkins: g.enemies.filter(e => CQ.Pumpkin.isPumpkin(e.kind)).length, respawnSw: g.respawn.sw };
   });
-  check('goal === 40', start.goal === 40, start.goal);
+  check('goal === 45', start.goal === 45, start.goal);
   check('items = heart×3 + mush', JSON.stringify(start.items) === JSON.stringify(['heart', 'heart', 'heart', 'mush']), start.items);
   check('hpMax === 5', start.hpMax === 5 && start.hp === 5, start);
   check('starts purple, respawn remembers purple', start.sw === 'purple' && start.respawnSw === 'purple', start);
@@ -293,7 +294,7 @@ async function frozenPage(browser, base) {
   const errors = [];
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
-  await page.goto('http://127.0.0.1:8001' + base + '?seed=qa-haunted', { waitUntil: 'networkidle' });
+  await page.goto(ORIGIN + base + '?seed=qa-haunted', { waitUntil: 'networkidle' });
   await page.evaluate(() => document.fonts.ready);
   return { context, page, errors };
 }
