@@ -817,22 +817,49 @@ async function behindScene(browser, tag) {
   await context.close();
 }
 
+/** ทุกอย่างของไฟต์ที่ต้องไม่ขยับระหว่างหยุดเกม */
+const frozenFight = () => {
+  const g = CQ.debug.game, k = g.boss, p = g.player;
+  return JSON.stringify({
+    time: g.time, boss: [k.state, k.t, k.x, k.y, k.hp, k.shield, k.openT, k.stunT, k.act, k.actT, k.rest],
+    fires: g.fires.map(f => [f.x, f.y, f.t]), waves: g.waves.map(w => [w.x, w.dist, w.t]), player: [p.x, p.y, p.hp]
+  });
+};
+
+const setHidden = (page, hidden) => page.evaluate(hidden => {
+  if (hidden) Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+  else delete document.hidden;
+  document.dispatchEvent(new Event('visibilitychange'));
+}, hidden);
+
 async function pauseScene(browser, tag) {
   const { context, page, errors } = await openFight(browser, { id: 'bobo' });
   await wakeCalm(page);
   await setBoss(page, { act: 'windSlam', actT: 0.05 });
   need('บอสลอย', await until(page, g => g.boss.act === 'air', 20));
+  // โล่แตกอยู่ (กำลังนับเวลา) และมีลูกไฟกับคลื่นค้างบนจอ
+  await page.evaluate(() => {
+    const g = CQ.debug.game, k = g.boss;
+    Object.assign(k, { shield: null, openT: 5 });
+    g.player.invuln = 1e9;
+    g.fires.push({ x: k.x - 60, y: k.y - 40, vx: -20, vy: 0, r: 8, kind: 'ghost', t: 0, life: 60 });
+    g.waves.push({ x: k.x - 20, y: k.floorY + k.h, dir: -1, dist: 0, t: 0 });
+  });
   for (const how of ['key', 'hidden tab']) {
-    const before = await page.evaluate(() => ({ t: CQ.debug.game.boss.t, y: CQ.debug.game.boss.y }));
+    const before = await page.evaluate(frozenFight);
     if (how === 'key') await page.keyboard.press('KeyP');
-    else await page.evaluate(() => {
-      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
-      document.dispatchEvent(new Event('visibilitychange'));
-      delete document.hidden;
-    });
+    else await setHidden(page, true);
     await step(page, 180);
-    const held = await page.evaluate(() => ({ t: CQ.debug.game.boss.t, y: CQ.debug.game.boss.y, state: CQ.debug.state }));
-    check(tag + '3 s pause (' + how + ') freezes the king', held.state === 'paused' && held.t === before.t && held.y === before.y, { before, held });
+    const held = await page.evaluate(() => ({ t: CQ.debug.game.boss.t, state: CQ.debug.state }));
+    const snap = await page.evaluate(frozenFight);
+    check(tag + '3 s pause (' + how + ') freezes the king', held.state === 'paused' && snap === before, { before, snap, held });
+    if (how === 'hidden tab') {
+      // กลับมาที่แท็บ: ยังหยุดอยู่จนกว่าผู้เล่นจะกดเล่นต่อ
+      await setHidden(page, false);
+      await step(page, 180);
+      const back = await page.evaluate(() => CQ.debug.state);
+      check(tag + 'coming back to the tab stays on the pause screen with the fight unchanged', back === 'paused' && await page.locator('#btn-resume').isVisible() && await page.evaluate(frozenFight) === before, back);
+    }
     await page.keyboard.press('KeyP');
     await step(page, 1);
     const after = await page.evaluate(() => ({ t: CQ.debug.game.boss.t, state: CQ.debug.state }));
@@ -1105,6 +1132,41 @@ async function musicMute(browser, tag) {
   await context.close();
 }
 
+/** ออกจากไฟต์กลางคัน และพลาดตอนบอสกำลังระเบิด */
+async function musicLeave(browser, tag) {
+  const { context, page, errors } = await openMusic(browser);
+  await page.evaluate(() => window.__au.log.splice(0)); // โน้ตเพลงเมนูก่อนกดเริ่ม
+  await press(page, '#btn-normal');
+  await wakeCalm(page);
+  const b = await plays(page, tag + 'boss song before leaving', 'hauntedBoss', 0);
+  await pause(page);
+  // ผู้เล่นค้างหน้าหยุดเกมครู่หนึ่ง โน้ตที่จองล่วงหน้าไว้ก่อนหยุดจึงดังจบก่อนออก
+  await page.evaluate(() => window.__au.run(1));
+  await press(page, '#btn-home');
+  const menu = await plays(page, tag + 'title in the middle of the fight: menu song', 'menu', 0, 6);
+  check(tag + 'no boss notes after leaving for the title', b.ok && menu.ok && lateNote(b, menu), { boss: b.t1, menu: menu.t0 });
+
+  await press(page, '#btn-normal');
+  await plays(page, tag + 'new game after leaving: exploration at step 0', 'hauntedExplore', 0);
+  await wakeCalm(page);
+  await plays(page, tag + 'boss song in the new fight', 'hauntedBoss', 0);
+  await finishKing(page);
+  const r = await plays(page, tag + 'king exploding: exploration song', 'hauntedExplore', 0);
+  // ลูกไฟผีโดนผู้เล่นที่เหลือ 1 ขีดก่อนเหรียญออก
+  await page.evaluate(() => {
+    const g = CQ.debug.game, p = g.player;
+    p.hp = 1; p.invuln = 0;
+    g.fires.push({ x: p.x + p.w / 2, y: p.y + 14, vx: 0, vy: 0, r: 8, kind: 'ghost', t: 0, life: 5 });
+  });
+  need('ตาย', await until(page, g => g.deathAnim !== null, 10));
+  check(tag + 'player dies while the king is still exploding', await page.evaluate(() => CQ.debug.game.boss.dead && !CQ.debug.game.boss.dropped));
+  need('เกิดใหม่', await until(page, g => g.deathAnim === null, 120));
+  await step(page, 120);
+  await plays(page, tag + 'after dying during the explosion: exploration carries on', 'hauntedExplore', r.next);
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
 async function musicWin(browser, tag, mode) {
   const { context, page, errors } = await openMusic(browser);
   const button = mode === 'timed' ? '#btn-timed' : '#btn-normal';
@@ -1173,7 +1235,7 @@ async function musicStages(browser, tag) {
 }
 
 async function music(browser) {
-  await runScenes(browser, [['flow', musicFlow], ['mute', musicMute], ['win normal', musicWin, 'normal'], ['win timed', musicWin, 'timed'], ['stages 1-3', musicStages]]);
+  await runScenes(browser, [['flow', musicFlow], ['leave', musicLeave], ['mute', musicMute], ['win normal', musicWin, 'normal'], ['win timed', musicWin, 'timed'], ['stages 1-3', musicStages]]);
 }
 
 /** แต่ละฉากมี page ของตัวเองและรันพร้อมกัน ฉากที่ล้มกลางทาง = FAIL */

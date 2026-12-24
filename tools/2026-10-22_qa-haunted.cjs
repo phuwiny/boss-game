@@ -1,7 +1,8 @@
 /* QA ของสเตจ 4 Haunted House ในเบราว์เซอร์จริง (Playwright Chromium)
  *   node tools/2026-10-22_qa-haunted.cjs [phase]      phase: logic (ค่าเริ่มต้น) | visual | dark | perf | motion
  *   dark: วงแสง/หนาม/ขอบบล็อกสวิตช์/ฟักทองยิงไฟใต้ความมืด (QA_OUT เหมือน visual)
- *   perf: RAF p95 สเตจ 4 ≤ 1.2 × Castle ที่ 1366×768 และ 390×844 (CPU ช้า 4×) RAF ไม่ล็อก vsync
+ *   perf: RAF p95 สเตจ 4 (จุดเริ่ม และห้องบอสตอนของเต็มจอ) ≤ 1.2 × Castle ที่ 1366×768 และ 390×844 (CPU ช้า 4×) RAF ไม่ล็อก vsync
+ *         QA_OUT=<โฟลเดอร์> บันทึกภาพฉากห้องบอสที่วัด
  *         QA_ROUNDS รอบ (ค่าเริ่มต้น 6) / QA_BUSY=<ms> ถ่วง render สเตจ 4 เพื่อตรวจว่า gate FAIL ได้จริง
  *   visual: QA_OUT=<โฟลเดอร์ screenshot> QA_BASE=<commit เทียบสเตจ 1–3, ค่าเริ่มต้น 9fe65bb = commit ก่อนเริ่มงานบอสและเพลงสเตจ 4>
  *   motion: motion v2 สเตจ 4 (ยืด/หด เอน ฝุ่น hit-stop วิญญาณ ฉากไหว) + สเตจ 1 ต้องตรงกับ QA_BASE ทุกพิกเซล (QA_OUT เหมือน visual)
@@ -111,11 +112,11 @@ async function logic(browser) {
   check('body.boss-stage on (touch fire button)', start.bossClass);
   check('pumpkins built with Pumpkin.makePumpkin', start.pumpkins > 0 && await page.evaluate(() => CQ.debug.game.enemies.filter(e => CQ.Pumpkin.isPumpkin(e.kind)).every(e => typeof e.windT === 'number')));
 
-  // ── ยิงได้แม้ไม่มีบอส ──
+  // ── ยิงได้ตั้งแต่ต้นด่าน ยังไม่ถึงห้องบอส ──
   await page.keyboard.down('KeyX');
   const shot = await page.waitForFunction(() => CQ.debug.game.shots.length > 0, null, { timeout: 1000 }).then(() => true, () => false);
   await page.keyboard.up('KeyX');
-  check('KeyX fires a shot (no boss)', shot);
+  check('KeyX fires a shot (before the boss room)', shot);
   await page.waitForTimeout(400);
 
   // ── โหม่งสวิตช์แรกด้วยการกระโดดจริง ──
@@ -1013,6 +1014,39 @@ async function motion(browser) {
 // RAF p95 สเตจ 4 (มีความมืด) เทียบ Castle ใน browser เดียวกัน ที่ 1366×768 และ 390×844 (มือถือ)
 // วิธีเดียวกับ tools/2026-10-16_qa-resolution-performance.cjs: หยุดเกม แทน render ของ loop ด้วย noop
 // แล้วเรียก render เองทุก RAF (40 เฟรมอุ่นเครื่อง + 120 เฟรมวัด) สลับลำดับสเตจทุกรอบ เปิดหน้าใหม่ทุกครั้ง
+/**
+ * ในหน้าเว็บ (เกมหยุดอยู่): จัดห้องบอสให้ของเต็มจอ = ราชาฟักทองมีโล่ คลื่น 2 ลูก ลูกไฟ 3 ลูก ฟักทองที่เรียกมา 2 ตัว
+ * คืนจำนวนของที่อยู่ในจอจริง เพื่อยืนยันว่าวัดฉากที่ตั้งใจ
+ */
+function kingScene() {
+  const CQ = window.CQ, g = CQ.debug.game, r = CQ.debug.renderer, T = CQ.PHYS.T;
+  const k = CQ.PumpkinKing.makeKing(g.lv);
+  Object.assign(k, { state: 'fight', shield: 'orange' });
+  g.boss = k;
+  const cx = k.x + k.w / 2, floor = k.y + k.h;
+  g.waves = [-1, 1].map(dir => ({ x: cx + dir * 70, y: floor, dir: dir, dist: 30, t: 0.2 }));
+  g.fires.length = 0;
+  [-40, -70, -100].forEach(dy => g.fires.push({ x: cx - 85, y: floor + dy, vx: -200, vy: 0, r: 8, kind: 'ghost', t: 0.2, life: 60 }));
+  g.enemies = g.enemies.filter(e => !e.summoned);
+  const minions = [-120, 80].map(dx => {
+    const e = CQ.Pumpkin.makePumpkin({ kind: 'phop', tx: 0, ty: 0 });
+    e.x = cx + dx - e.w / 2; e.y = floor - e.h; e.summoned = true;
+    g.enemies.push(e);
+    return e;
+  });
+  const p = g.player;
+  p.x = cx - 4 * T; p.y = floor - p.h; p.vx = 120; p.vy = 0; p.onGround = true;
+  const cam = r.clampCam(cx - r.viewW / 2, floor - r.viewH * 0.62);
+  r.cam.x = cam.x; r.cam.y = cam.y;
+  r.render(g, 0);
+  const seen = o => o.x >= r.cx && o.x <= r.cx + r.viewW && o.y >= r.cy && o.y <= r.cy + r.viewH;
+  return {
+    shield: g.boss.shield, king: seen({ x: cx, y: floor - k.h / 2 }),
+    waves: g.waves.filter(seen).length, fires: g.fires.filter(seen).length,
+    minions: minions.filter(e => seen({ x: e.x + e.w / 2, y: e.y + e.h / 2 })).length
+  };
+}
+
 async function perf(browser) {
   const ROUNDS = +(process.env.QA_ROUNDS || 6);
   const sizes = [
@@ -1028,14 +1062,23 @@ async function perf(browser) {
     page.on('pageerror', e => errors.push(label + ' pageerror: ' + e.message));
     // มือถือ: จำลอง CPU ช้าลง 4 เท่า (CDP) ค้างอยู่ตลอดการนำทางของ page นี้
     if (cpu) await (await context.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: cpu });
-    const pool = { haunted: { frame: [], sub: [] }, castle: { frame: [], sub: [] } };
-    const roundsP95 = [];
+    const pool = { haunted: { frame: [], sub: [] }, castle: { frame: [], sub: [] }, king: { frame: [], sub: [] } };
+    const roundsP95 = [], scenes = [];
     for (let round = 0; round < ROUNDS; round++) {
       const row = {};
-      for (const st of round % 2 ? ['castle', 'haunted'] : ['haunted', 'castle']) {
-        await openStage(page, st);
+      for (const st of round % 2 ? ['king', 'castle', 'haunted'] : ['haunted', 'castle', 'king']) {
+        await openStage(page, st === 'king' ? 'haunted' : st);
         await page.evaluate(() => { CQ.debug.game && document.getElementById('btn-pause') && document.getElementById('btn-pause').click(); });
         await page.waitForFunction(() => CQ.debug.state === 'paused', null, { timeout: 2000 }).catch(() => {});
+        if (st === 'king') {
+          scenes.push(await page.evaluate(kingScene));
+          if (round === 0 && process.env.QA_OUT) {
+            fs.mkdirSync(SHOTS, { recursive: true });
+            await page.evaluate(() => { document.getElementById('screen-pause').hidden = true; });
+            await page.screenshot({ path: path.join(SHOTS, 'perf-king-' + label + '.png') });
+            await page.evaluate(() => { document.getElementById('screen-pause').hidden = false; });
+          }
+        }
         const m = await page.evaluate(async busy => {
           const g = CQ.debug.game, r = CQ.debug.renderer, render0 = r.render;
           const render = busy && g.stage.dark ? function () { const t = performance.now() + busy; while (performance.now() < t); return render0.apply(this, arguments); } : render0;
@@ -1069,6 +1112,11 @@ async function perf(browser) {
     console.log('      ' + label + ' pooled RAF p95 haunted ' + h.toFixed(2) + ' ms / castle ' + c.toFixed(2) + ' ms (ratio ' + (h / c).toFixed(3) + '); render() p95 haunted ' + hs.toFixed(2) + ' ms / castle ' + cs.toFixed(2) + ' ms');
     check(label + ': haunted measured with darkness on', roundsP95.every(r => r.haunted.dark && r.haunted.state === 'paused' && r.castle.state === 'paused'), roundsP95);
     check(label + ': RAF p95 haunted <= 1.2 × castle', h <= 1.2 * c, { haunted: h, castle: c, ratio: +(h / c).toFixed(3) });
+    const k = p95(pool.king.frame), ks = p95(pool.king.sub);
+    console.log('      ' + label + ' pooled RAF p95 king room ' + k.toFixed(2) + ' ms / castle ' + c.toFixed(2) + ' ms (ratio ' + (k / c).toFixed(3) + '); render() p95 king room ' + ks.toFixed(2) + ' ms');
+    check(label + ': king room scene has shield, 2 waves, 3 fires, 2 pumpkins on screen', scenes.length === ROUNDS && scenes.every(s => s.shield && s.king && s.waves === 2 && s.fires === 3 && s.minions === 2), scenes[0]);
+    check(label + ': king room measured with darkness on', roundsP95.every(r => r.king.dark && r.king.state === 'paused'), roundsP95);
+    check(label + ': RAF p95 king room <= 1.2 × castle', k <= 1.2 * c, { king: k, castle: c, ratio: +(k / c).toFixed(3) });
     await context.close();
   }
   check('perf: no page errors', errors.length === 0, errors);
