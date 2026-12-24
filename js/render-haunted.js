@@ -48,7 +48,8 @@
       img.src = path || HAUNTED_ART[key];
     }
     const img = cache[key];
-    return img && img.naturalWidth ? img : null;
+    // รู้ naturalWidth ตั้งแต่ต้นไฟล์มาถึง แต่ยังวาดไม่ได้จนไฟล์ครบ
+    return img && img.complete && img.naturalWidth ? img : null;
   };
   Renderer.prototype.preloadHauntedArt = function () {
     Object.keys(HAUNTED_ART).forEach(key => this.hauntedImage(key));
@@ -954,6 +955,9 @@
     c.drawImage(sheet, cell % 4 * KING_CELL, Math.floor(cell / 4) * KING_CELL, KING_CELL, KING_CELL, -64, -120, 128, 128);
   }
 
+  // ขอบของเถาในภาพที่ตัดมา เว้นผิวฟักทองและมงกุฎที่ติดมาทางโคนเถา
+  const KING_VINE = [-34, -32, 8, -32, 8, -6, 3, -6, 3, 0.5, -10, 0.5, -10, -2.5, -19, -2.5, -19, 8, -34, 8];
+
   /** ท่าเรียกฟักทอง: เถาจากช่อง 4 ของชีต (ไม่ย้อมสี) โบกสองข้างหลังตัว ให้ต่างจากตอนเริ่มสูดลมพ่นไฟ */
   function kingArms(c, art, time) {
     for (let s = -1; s <= 1; s += 2) {
@@ -961,6 +965,7 @@
       c.scale(s, 1);
       c.translate(-30, -52); // โคนเถาอยู่หลังตัว
       c.rotate(-0.25 + Math.sin(time * 14 + s) * 0.15);
+      poly(c, KING_VINE); c.clip();
       c.drawImage(art, 40, KING_CELL + 28, 84, 80, -34, -32, 42, 40);
       c.restore();
     }
