@@ -879,10 +879,7 @@
   };
   const KING_SHIELD_Y = 56, KING_SHIELD_R = 60;
 
-  /**
-   * ท่าจาก state ของ js/pumpkin-king.js
-   * 'spit' ไม่มี state ของตัวเอง: อนุมานจากเพิ่งปล่อยท่าที่ไม่ใช่ทุบพื้น (rest เพิ่งถูกตั้งใหม่ไม่เกิน 0.3 วินาที)
-   */
+  /** ท่าจาก state ของ js/pumpkin-king.js */
   function kingPose(k) {
     if (k.dead) return 'dead';
     if (k.state === 'sleep') return 'sleep';
@@ -892,12 +889,10 @@
     if (k.act === 'windCall') return 'call';
     if (k.act === 'windSlam') return 'crouch';
     if (k.flash > 0) return 'hit';
-    const K = CQ.PumpkinKing.KING;
-    const since = (k.hp <= K.HALF ? K.REST_ANGRY : K.REST) - k.rest;
-    const last = k.angered ? ['windFire', 'windSlam', 'windCall'] : ['windFire', 'windFire', 'windSlam'];
-    if (k.count > 0 && k.rest > 0 && since < 0.3 && last[(k.count - 1) % 3] !== 'windSlam') return 'spit';
+    if (k.spitT > 0) return 'spit';
     return 'idle';
   }
+  Renderer.prototype.kingPose = kingPose; // ให้ QA ตรวจท่าจาก state ที่ stepKing สร้างจริง
 
   function poly(c, pts) {
     c.beginPath();

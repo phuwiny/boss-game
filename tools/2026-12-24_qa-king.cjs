@@ -107,6 +107,24 @@ function maskDiff(a, b) {
   return u ? x / u : 0;
 }
 
+/**
+ * ในหน้าเว็บ: เดิน stepKing จริงจนปล่อยท่าถัดไป แล้วคืนท่าที่ renderer จะวาด
+ * count = ลำดับท่าในรอบโกรธ (0 = ไฟผี, 2 = เรียกฟักทอง)
+ */
+function playAct([count, minions, until]) {
+  const CQ = window.CQ, PK = CQ.PumpkinKing, lv = CQ.debug.game.lv;
+  const k = PK.makeKing(lv);
+  const ctx = { lv: lv, p: { x: k.x - 200, y: k.y, w: 20, h: 28, dead: false }, fires: [], waves: [], minions: minions };
+  PK.hitKing(k, lv, 1, []); // ปลุก
+  Object.assign(k, { angered: true, hp: 20, count: count, rest: 0 });
+  for (let i = 0; i < 240; i++) {
+    const ev = [];
+    PK.stepKing(k, ctx, 1 / 120, ev);
+    if (ev.some(e => e.type === until)) return { pose: CQ.debug.renderer.kingPose(k), fires: ctx.fires.length };
+  }
+  return { pose: null, why: 'no ' + until };
+}
+
 /** ท่าที่ต้องดูต่างกัน (โล่ปิดไว้ทุกท่า เทียบเฉพาะตัวบอส) */
 const OPEN = { shield: null, openT: 3 };
 const POSES = {
@@ -114,7 +132,7 @@ const POSES = {
   idle: { boss: OPEN },
   warn: { boss: Object.assign({ act: 'windFire', actT: 0.2 }, OPEN) },
   call: { boss: Object.assign({ act: 'windCall', actT: 0.2, hp: 20, angered: true }, OPEN) },
-  spit: { boss: Object.assign({ act: 'idle', count: 1, rest: 1.7 }, OPEN) },
+  spit: { boss: Object.assign({ act: 'idle', spitT: 0.2 }, OPEN) },
   crouch: { boss: Object.assign({ act: 'windSlam', actT: 0.2 }, OPEN) },
   air: { boss: Object.assign({ act: 'air', vy: -200 }, OPEN), lift: 60 },
   stun: { boss: Object.assign({ stunT: 1 }, OPEN) },
@@ -214,8 +232,10 @@ async function visualAt(browser, size) {
     // ── ท่าต่าง ๆ: เทียบกรอบรอบตัวบอส (พิกัดตามตัว จึงไม่นับแค่ตำแหน่งที่ขยับ) ──
     const crops = {};
     for (const [name, spec] of Object.entries(POSES)) {
-      const at = await posed(spec);
-      crops[name] = await page.evaluate(grab, { x: at.home.x - 70, y: at.home.floor - 120 - (spec.lift || 0), w: 140, h: 126 });
+      // เทียบที่ตำแหน่งเดียวกันบนฉากหลังเดียวกัน (ไม่ยก) ไม่งั้นฉากหลังที่ต่างกันทำให้ผ่านเอง
+      const at = await posed(Object.assign({}, spec, { lift: 0 }));
+      crops[name] = await page.evaluate(grab, { x: at.home.x - 70, y: at.home.floor - 120, w: 140, h: 126 });
+      if (spec.lift) await posed(spec); // ภาพ screenshot แสดงตอนลอยจริง
       await shot('pose-' + name);
     }
     const names = Object.keys(crops);
@@ -229,6 +249,16 @@ async function visualAt(browser, size) {
       }
     }
     check(tag + ' ' + names.length + ' poses differ pairwise (>= 3% of pixels)', same.length === 0, same);
+
+    // ── ท่าพ่นจาก state ที่ stepKing สร้างจริง (ไม่ตั้งฟิลด์ท่าเอง) ──
+    for (const [name, args, pose, fires] of [
+      ['fire breath', [0, 0, 'fire'], 'spit', 3],
+      ['real summon', [2, 0, 'summon'], 'idle', 0],
+      ['summon replaced by fire', [2, 2, 'fire'], 'spit', 3]
+    ]) {
+      const got = await page.evaluate(playAct, args);
+      check(tag + ' stepKing ' + name + ' draws ' + pose, got.pose === pose && got.fires === fires, got);
+    }
 
     // ── โล่: รูปร่าง (ลาย) ต้องต่างกันโดยไม่พึ่งสี ──
     const sh = {};

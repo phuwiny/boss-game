@@ -29,6 +29,7 @@
     FIRE_SPEED: 200,
     FIRE_R: 8,
     FIRE_LIFE: 4.5,
+    SPIT: 0.3,             // เวลาที่ค้างท่าพ่นหลังปล่อยลูกไฟ (ใช้วาดภาพ)
     SPREAD: [-0.42, -0.16, 0.1],
     HOP_V: 560,            // ความเร็วกระโดดตอนทุบพื้น
     WAVE_SPEED: 230,
@@ -60,6 +61,7 @@
       stunT: 0,
       act: 'idle',             // idle | windFire | windSlam | windCall | air
       actT: 0,                 // เวลาเตือนที่เหลือ
+      spitT: 0,                // เวลาที่ยังค้างท่าพ่น (ตั้งเฉพาะตอนปล่อยลูกไฟจริง)
       rest: KING.REST,         // เวลาถึงท่าถัดไป
       count: 0,                // ลำดับท่าในรอบ
       angered: false,
@@ -87,6 +89,7 @@
     k.shield = null;
     k.openT = KING.OPEN;
     k.stunT = KING.STUN;
+    k.spitT = 0;
     if (k.act === 'air') k.noWave = true;
     else { k.act = 'idle'; k.actT = 0; } // ยกเลิกท่าเตือน
   }
@@ -101,6 +104,7 @@
     k.count++;
     k.act = act;
     k.actT = WINDS[act];
+    k.spitT = 0;
     ev.push({ type: 'wind', act: act });
   }
 
@@ -157,6 +161,7 @@
     k.rest = restTime(k);
     if (act === 'windFire') {
       breathe(k, ctx.fires);
+      k.spitT = KING.SPIT;
       ev.push({ type: 'fire' });
     } else if (ctx.minions < KING.MINIONS) {
       // จุดที่ฟักทองโผล่: x = กึ่งกลางตัว, y = ระดับพื้น (px)
@@ -178,6 +183,7 @@
     const lv = ctx.lv, p = ctx.p;
     k.t += dt;
     if (k.flash > 0) k.flash = Math.max(0, k.flash - dt);
+    if (k.spitT > 0) k.spitT = Math.max(0, k.spitT - dt);
     if (k.dead) {
       k.deadT += dt;
       if (k.act === 'air') fall(k, dt); // ตายกลางอากาศ: ร่วงถึงพื้นก่อน
@@ -234,6 +240,7 @@
       k.dead = true;
       k.deadT = 0;
       k.stunT = 0;
+      k.spitT = 0;
       k.openT = 0;
       if (k.act === 'air') k.noWave = true;
       else k.act = 'idle';

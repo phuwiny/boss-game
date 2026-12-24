@@ -313,6 +313,54 @@ t('ลำดับตอนโกรธ', function () {
   assert.strictEqual(count(b.ev, 'summon'), 0);
 });
 
+t('ท่าพ่น: spitT หลังปล่อยลูกไฟจริง แล้วหมดเวลาเอง', function () {
+  const s = awake();
+  assert.strictEqual(s.k.spitT, 0);
+  s.k.rest = 0;
+  until(s, 'fire', 2);
+  assert.strictEqual(s.k.spitT, K.SPIT);
+  run(s, K.SPIT - 2 * DT);
+  assert.ok(s.k.spitT > 0);
+  run(s, 3 * DT);
+  assert.strictEqual(s.k.spitT, 0);
+});
+
+t('ท่าพ่น: เรียกฟักทองจริงไม่ใช่การพ่น / เรียกที่ถูกแทนด้วยไฟผีใช่', function () {
+  const a = enrage();
+  a.k.count = 2; // ท่าถัดไปคือ windCall
+  a.k.rest = 0;
+  until(a, 'summon', 2);
+  assert.strictEqual(a.k.spitT, 0);
+  assert.strictEqual(a.ctx.fires.length, 0);
+
+  const b = enrage();
+  b.k.count = 2;
+  b.k.rest = 0;
+  b.ctx.minions = K.MINIONS;
+  until(b, 'fire', 2);
+  assert.deepStrictEqual(winds(b), ['windFire']);
+  assert.ok(b.k.spitT > 0);
+});
+
+t('ท่าพ่น: โล่แตกหรือแพ้แล้ว spitT = 0', function () {
+  const s = awake();
+  s.k.rest = 0;
+  until(s, 'fire', 2);
+  assert.ok(s.k.spitT > 0);
+  breakShield(s);
+  assert.strictEqual(s.k.spitT, 0);
+
+  const d = awake();
+  d.k.rest = 0;
+  until(d, 'fire', 2);
+  d.k.angered = true; // ข้ามด่านครึ่งพลังเพื่อให้นัดเดียวจบ
+  d.k.hp = 1;
+  d.k.shield = null;
+  PK.hitKing(d.k, d.lv, 5, d.ev);
+  assert.strictEqual(d.k.dead, true);
+  assert.strictEqual(d.k.spitT, 0);
+});
+
 t('พักสั้นลงตอนโกรธ', function () {
   const s = enrage();
   until(s, 'fire', 5);
