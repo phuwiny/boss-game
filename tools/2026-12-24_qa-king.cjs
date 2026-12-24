@@ -101,12 +101,6 @@ function diffFrac(a, b) {
   for (let i = 0; i < a.length; i += 3) if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 24) n++;
   return n / (a.length / 3);
 }
-/** รูปร่างของสิ่งที่โล่วาดเพิ่ม (ความสว่างต่างจากภาพไม่มีโล่เกิน 6) ไม่ขึ้นกับสี */
-function shape(a, none) {
-  const m = [];
-  for (let i = 0; i < a.length; i += 3) m.push(Math.abs(lum(a, i) - lum(none, i)) > 6);
-  return m;
-}
 function maskDiff(a, b) {
   let x = 0, u = 0;
   for (let i = 0; i < a.length; i++) { if (a[i] || b[i]) u++; if (a[i] !== b[i]) x++; }
@@ -147,6 +141,37 @@ async function openGame(browser, size) {
   await page.evaluate(() => window.__step(2));
   await page.addStyleTag({ content: '#toast { display: none !important; }' });
   return { context, page, errors };
+}
+
+/**
+ * รูปทรงของโล่โดยไม่พึ่งสี (ต้องมี g.boss ที่มีโล่):
+ * outline = พิกเซลทึบของโล่ที่วาดเดี่ยว ๆ (เส้นวง + ตรา), mark = ลายในตรา (ต่างจากสีพื้นของตราเอง)
+ */
+function shieldPattern(color) {
+  const r = window.CQ.debug.renderer, k = window.CQ.debug.game.boss, main = r.ctx;
+  k.shield = color;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = Math.ceil(150 * r.S);
+  r.ctx = cv.getContext('2d');
+  const cx = r.cx, cy = r.cy;
+  r.cx = k.x + k.w / 2 - 75; r.cy = k.y + k.h - 56 - 75;
+  r.ctx.setTransform(r.S, 0, 0, r.S, -r.cx * r.S, -r.cy * r.S);
+  r.drawKingShield(k, 10);
+  const d = r.ctx.getImageData(0, 0, cv.width, cv.height).data, outline = [];
+  r.ctx = main; r.cx = cx; r.cy = cy;
+  for (let i = 3; i < d.length; i += 4) outline.push(d[i] > 180);
+  const sp = r.sprites['kshield_' + color], n = sp.width;
+  const x0 = Math.round(n * 0.2), side = n - 2 * x0; // เฉพาะกลางตรา ไม่เอาขอบ
+  const px = sp.getContext('2d').getImageData(x0, x0, side, side).data, count = {};
+  let base = null;
+  for (let i = 0; i < px.length; i += 4) {
+    const key = px[i] + ',' + px[i + 1] + ',' + px[i + 2];
+    count[key] = (count[key] || 0) + 1;
+    if (!base || count[key] > count[base]) base = key;
+  }
+  const bg = base.split(',').map(Number), mark = [];
+  for (let i = 0; i < px.length; i += 4) mark.push(Math.max(Math.abs(px[i] - bg[0]), Math.abs(px[i + 1] - bg[1]), Math.abs(px[i + 2] - bg[2])) > 40);
+  return { outline: outline, mark: mark };
 }
 
 /** ไอคอนแถบบอสใน HUD ตรงกับบิตแมป CQ.HUD.ICONS[name] ทุกพิกเซลหรือไม่ */
@@ -212,10 +237,12 @@ async function visualAt(browser, size) {
       sh[color] = await page.evaluate(grab, { x: at.home.x - 70, y: at.home.floor - 124, w: 140, h: 128 });
       await shot('shield-' + (color || 'none'));
     }
-    const pm = shape(sh.purple, sh.null), om = shape(sh.orange, sh.null);
-    const cover = m => m.filter(Boolean).length / m.length;
-    check(tag + ' both shields are visible', cover(pm) > 0.05 && cover(om) > 0.05, [cover(pm), cover(om)]);
-    check(tag + ' purple and orange shields differ in shape, not only colour', maskDiff(pm, om) >= 0.2, maskDiff(pm, om));
+    const cover = sh.purple && sh.orange && sh.null ? Math.min(diffFrac(sh.purple, sh.null), diffFrac(sh.orange, sh.null)) : 0;
+    check(tag + ' both shields are visible', cover > 0.05, cover);
+    await posed({ boss: { shield: 'purple' }, sw: 'orange' });
+    const pp = await page.evaluate(shieldPattern, 'purple'), po = await page.evaluate(shieldPattern, 'orange');
+    check(tag + ' shield outlines differ in shape, not only colour', maskDiff(pp.outline, po.outline) >= 0.1, maskDiff(pp.outline, po.outline));
+    check(tag + ' shield marks differ in pattern, not only colour', maskDiff(pp.mark, po.mark) >= 0.3, maskDiff(pp.mark, po.mark));
     let gray = 0;
     for (let i = 0; i < sh.purple.length; i += 3) if (Math.abs(lum(sh.purple, i) - lum(sh.orange, i)) > 12) gray++;
     check(tag + ' shields differ in grayscale (>= 5% of pixels)', gray / (sh.purple.length / 3) >= 0.05, gray / (sh.purple.length / 3));
