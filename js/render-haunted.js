@@ -866,6 +866,392 @@
     }
   }
 
+  // ── บอสราชาฟักทอง (ภาพสำรองวาดด้วยโค้ด) ─────────────────────────
+  // พิกัดในตัว: (0,0) = กึ่งกลางเท้า หันขวา ตัวกว้าง ~88 สูง ~80 ยอดมงกุฎ ~ -106 โล่รัศมี 60 ศูนย์กลาง (0,-56)
+  const KING_PAL = {
+    normal: { line: '#3d1203', dark: '#b4490c', mid: '#ee8420', light: '#ffae4a' },
+    angry: { line: '#350303', dark: '#8e100c', mid: '#d22c18', light: '#ff5a34' },
+    white: { line: '#e0d0ea', dark: '#ffffff', mid: '#ffffff', light: '#ffffff' }
+  };
+  const KING_CAPE = {
+    normal: { line: '#160828', dark: '#3a1864', mid: '#5c2a98', light: '#8a50d0', trim: '#ffc93a' },
+    white: { line: '#e0d0ea', dark: '#f4eefa', mid: '#ffffff', light: '#ffffff', trim: '#e0d0ea' }
+  };
+  const KING_SHIELD_Y = 56, KING_SHIELD_R = 60;
+
+  /**
+   * ท่าจาก state ของ js/pumpkin-king.js
+   * 'spit' ไม่มี state ของตัวเอง: อนุมานจากเพิ่งปล่อยท่าที่ไม่ใช่ทุบพื้น (rest เพิ่งถูกตั้งใหม่ไม่เกิน 0.3 วินาที)
+   */
+  function kingPose(k) {
+    if (k.dead) return 'dead';
+    if (k.state === 'sleep') return 'sleep';
+    if (k.stunT > 0) return 'stun';
+    if (k.act === 'air') return 'air';
+    if (k.act === 'windFire') return 'warn';
+    if (k.act === 'windCall') return 'call';
+    if (k.act === 'windSlam') return 'crouch';
+    if (k.flash > 0) return 'hit';
+    const K = CQ.PumpkinKing.KING;
+    const since = (k.hp <= K.HALF ? K.REST_ANGRY : K.REST) - k.rest;
+    const last = k.angered ? ['windFire', 'windSlam', 'windCall'] : ['windFire', 'windFire', 'windSlam'];
+    if (k.count > 0 && k.rest > 0 && since < 0.3 && last[(k.count - 1) % 3] !== 'windSlam') return 'spit';
+    return 'idle';
+  }
+
+  function poly(c, pts) {
+    c.beginPath();
+    c.moveTo(pts[0], pts[1]);
+    for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], pts[i + 1]);
+    c.closePath();
+  }
+  function paint(c, fill, line, width) {
+    c.fillStyle = fill; c.fill();
+    if (line) { c.strokeStyle = line; c.lineWidth = width || 2; c.stroke(); }
+  }
+
+  /** ผ้าคลุมสั้นสีม่วงขลิบทอง + ปกคอตั้ง lift = ชายผ้าปลิวขึ้น (0..1) */
+  function kingCape(c, P, sy, lift, sway) {
+    const top = -64 * sy, hem = -2 - lift * 30, out = lift * 6;
+    const edge = [
+      -63 - out + sway, hem, -52 + sway, hem - 8, -41 + sway, hem + 2, -28, hem - 8, -14, hem + 1,
+      0, hem - 6, 14, hem + 1, 28, hem - 8, 39 + sway, hem + 2, 49 + sway, hem - 8, 59 + out + sway, hem
+    ];
+    c.beginPath();
+    c.moveTo(-30, top);
+    c.bezierCurveTo(-56, top + 4, -52, hem - 30, edge[0], edge[1]);
+    for (let i = 2; i < edge.length; i += 2) c.lineTo(edge[i], edge[i + 1]);
+    c.bezierCurveTo(50, hem - 30, 54, top + 4, 28, top);
+    c.closePath();
+    paint(c, P.mid, P.line, 2.5);
+    poly(c, [-42, top + 20, -59 - out + sway, hem - 3, -50 + sway, hem - 9]); paint(c, P.dark);
+    poly(c, [40, top + 20, 55 + out + sway, hem - 3, 47 + sway, hem - 9]); paint(c, P.dark);
+    // ขลิบทองตามชายผ้า
+    c.beginPath();
+    c.moveTo(edge[0] + 2, edge[1] - 5);
+    for (let i = 2; i < edge.length - 2; i += 2) c.lineTo(edge[i], edge[i + 1] - 5);
+    c.lineTo(edge[edge.length - 2] - 2, hem - 5);
+    c.lineJoin = 'round';
+    c.strokeStyle = P.trim; c.lineWidth = 2.5; c.stroke();
+    // ปกคอตั้ง
+    poly(c, [-24, top + 4, -50, top - 13, -44, top + 22]); paint(c, P.light, P.line, 2);
+    poly(c, [22, top + 4, 48, top - 13, 42, top + 22]); paint(c, P.light, P.line, 2);
+  }
+
+  /** ตัวฟักทองกลีบใหญ่ รัศมี rx, ry วางฐานที่ y = 0 */
+  function kingBody(c, P, rx, ry) {
+    const cy = -ry;
+    ellipse(c, 0, cy, rx + 2, ry + 2); paint(c, P.line);
+    ellipse(c, 0, cy, rx, ry); paint(c, P.dark);
+    ellipse(c, -rx * 0.34, cy, rx * 0.56, ry * 0.97); paint(c, P.mid, P.line, 1.2);
+    ellipse(c, rx * 0.34, cy, rx * 0.56, ry * 0.97); paint(c, P.mid, P.line, 1.2);
+    ellipse(c, 2, cy, rx * 0.36, ry * 0.99); paint(c, P.light, P.line, 1.2);
+    c.fillStyle = 'rgba(255,255,255,0.35)';
+    ellipse(c, -rx * 0.58, cy - ry * 0.45, 4, 8); c.fill();
+    ellipse(c, -4, cy - ry * 0.74, 5, 3); c.fill();
+  }
+
+  /** มงกุฎทอง ฐานกึ่งกลางที่ (0,0) */
+  function kingCrown(c, white) {
+    poly(c, [-21, 0, -25, -23, -12, -12, 0, -28, 12, -12, 25, -23, 21, 0]);
+    paint(c, white ? '#ffffff' : '#ffc93a', '#4a2a02', 2.4);
+    c.fillStyle = white ? '#ffffff' : '#b87a10';
+    c.fillRect(-20, -6, 40, 5);
+    c.fillStyle = white ? '#ffffff' : '#fff0a0';
+    c.fillRect(-20, -7, 40, 1.5);
+    [[-25, -23], [0, -28], [25, -23]].forEach(function (p) { ellipse(c, p[0], p[1], 3, 3); paint(c, '#fff0a0', '#4a2a02', 1.5); });
+    ellipse(c, 0, -10, 3.6, 4.2); paint(c, white ? '#ffffff' : '#ff3b6a', '#4a2a02', 1.2);
+    ellipse(c, -12, -4, 2.2, 2.2); paint(c, '#7dffb0');
+    ellipse(c, 12, -4, 2.2, 2.2); paint(c, '#7dffb0');
+  }
+
+  /** ตาเรืองเขียว 2 ข้าง ที่ (x±15, y) */
+  function kingEyes(c, kind, x, y, ink, time) {
+    [-1, 1].forEach(function (s) {
+      const ex = x + s * 15;
+      c.lineCap = 'round'; c.lineJoin = 'round';
+      if (kind === 'closed' || kind === 'happy' || kind === 'hurt' || kind === 'x' || kind === 'spiral') {
+        c.beginPath();
+        if (kind === 'closed') { c.moveTo(ex - 8, y - 1); c.quadraticCurveTo(ex, y + 6, ex + 8, y - 1); }
+        else if (kind === 'happy') { c.moveTo(ex - 8, y + 4); c.lineTo(ex, y - 6); c.lineTo(ex + 8, y + 4); }
+        else if (kind === 'hurt') { c.moveTo(ex + s * 7, y - 7); c.lineTo(ex - s * 5, y); c.lineTo(ex + s * 7, y + 7); }
+        else if (kind === 'x') { c.moveTo(ex - 6, y - 6); c.lineTo(ex + 6, y + 6); c.moveTo(ex + 6, y - 6); c.lineTo(ex - 6, y + 6); }
+        else {
+          ellipse(c, ex, y, 10, 10); paint(c, ink);
+          c.beginPath();
+          for (let i = 0; i <= 28; i++) {
+            const a = i * 0.5 + time * 9 * s, r = i * 0.3;
+            if (i) c.lineTo(ex + Math.cos(a) * r, y + Math.sin(a) * r); else c.moveTo(ex, y);
+          }
+        }
+        if (kind !== 'spiral') { c.strokeStyle = ink; c.lineWidth = 6; c.stroke(); }
+        c.strokeStyle = kind === 'x' ? '#9fc8b0' : '#b8ffd6'; c.lineWidth = 2.4; c.stroke();
+        return;
+      }
+      if (kind === 'wide') {
+        ellipse(c, ex, y, 9, 10); paint(c, ink);
+        ellipse(c, ex, y, 6.5, 7.5); paint(c, '#c9ffe4');
+        ellipse(c, ex + 1.5, y, 2, 2.4); paint(c, ink);
+        return;
+      }
+      const h = kind === 'squint' ? 0.55 : 1;
+      poly(c, [ex - 10, y + 7 * h, ex, y - 10 * h, ex + 10, y + 7 * h]); paint(c, ink);
+      poly(c, [ex - 6.5, y + 5 * h, ex, y - 6 * h, ex + 6.5, y + 5 * h]); paint(c, '#7dffb0');
+      c.fillStyle = '#e8fff2';
+      c.fillRect(ex - 1, y, 3, 3 * h);
+    });
+  }
+
+  /** ปาก กึ่งกลาง (x, y) p = ความคืบหน้าของท่า */
+  function kingMouth(c, kind, x, y, ink, p) {
+    const glow = '#7dffb0';
+    if (kind === 'grin' || kind === 'laugh') {
+      const d = kind === 'laugh' ? 20 : 13;
+      c.beginPath();
+      c.moveTo(x - 23, y - 5);
+      c.quadraticCurveTo(x, y + 3, x + 23, y - 5);
+      c.quadraticCurveTo(x, y + d * 1.6, x - 23, y - 5);
+      c.closePath();
+      paint(c, glow, ink, 3.5);
+      c.fillStyle = ink;
+      poly(c, [x - 11, y - 2, x - 7, y + 5, x - 3, y - 1]); c.fill();
+      poly(c, [x + 4, y - 1, x + 8, y + 5, x + 12, y - 2]); c.fill();
+      if (kind === 'laugh') { ellipse(c, x, y + 11, 9, 4); paint(c, '#ff6a8a'); }
+    } else if (kind === 'o') {
+      const r = 5 + 7 * p;
+      ellipse(c, x, y + 2, r, r * 0.9); paint(c, ink);
+      ellipse(c, x, y + 2, r * 0.6, r * 0.55); paint(c, glow);
+    } else if (kind === 'spit') {
+      ellipse(c, x + 4, y + 2, 19, 15); paint(c, ink);
+      ellipse(c, x + 6, y + 3, 13, 10); paint(c, glow);
+      ellipse(c, x + 8, y + 3, 6, 5); paint(c, '#e8fff2');
+    } else if (kind === 'clench') {
+      poly(c, [x - 20, y - 4, x + 20, y - 4, x + 18, y + 7, x - 18, y + 7]); paint(c, glow, ink, 3.5);
+      c.beginPath();
+      c.moveTo(x - 19, y + 2);
+      for (let i = 1; i <= 8; i++) c.lineTo(x - 19 + i * 4.75, y + (i % 2 ? -3 : 4));
+      c.strokeStyle = ink; c.lineWidth = 2; c.stroke();
+    } else {
+      // wavy (มึน) / sleep
+      c.beginPath();
+      if (kind === 'wavy') {
+        c.moveTo(x - 20, y);
+        for (let i = 1; i <= 4; i++) c.quadraticCurveTo(x - 25 + i * 10, y + (i % 2 ? -7 : 7), x - 20 + i * 10, y);
+      } else { c.moveTo(x - 9, y); c.quadraticCurveTo(x, y + 5, x + 9, y); }
+      c.lineCap = 'round';
+      c.strokeStyle = ink; c.lineWidth = 6; c.stroke();
+      c.strokeStyle = kind === 'wavy' ? glow : '#5cbf88'; c.lineWidth = 2.4; c.stroke();
+    }
+  }
+
+  /** แขนเถาวัลย์ชูขึ้น (ท่าเรียกฟักทอง) */
+  function kingVines(c, time) {
+    [-1, 1].forEach(function (s) {
+      const w = Math.sin(time * 14 + s) * 4;
+      c.beginPath();
+      c.moveTo(s * 34, -40);
+      c.quadraticCurveTo(s * 58, -46, s * 52 + w, -82);
+      c.lineCap = 'round';
+      c.strokeStyle = '#14240c'; c.lineWidth = 7; c.stroke();
+      c.strokeStyle = '#5fae3e'; c.lineWidth = 3.5; c.stroke();
+      ellipse(c, s * 52 + w, -84, 6, 6); paint(c, '#7ccf52', '#14240c', 2);
+    });
+  }
+
+  Renderer.prototype.drawKing = function (k, time) {
+    const ctx = this.ctx;
+    if (k.x + k.w + 80 < this.cx || k.x - 80 > this.cx + this.viewW) return;
+    if (k.dead && k.deadT > 1.6) return;
+    const pose = kingPose(k);
+    const white = k.flash > 0 || (k.dead && k.deadT < 0.3 && Math.floor(k.deadT * 14) % 2 === 0);
+    const angry = !!k.angered && !k.dead && pose !== 'sleep';
+    const P = KING_PAL[white ? 'white' : angry ? 'angry' : 'normal'];
+    const cape = KING_CAPE[white ? 'white' : 'normal'];
+    const ink = white ? '#b8a8c8' : P.line;
+    const cx = k.x + k.w / 2, by = k.y + k.h;
+    const breath = Math.sin(time * 3) * 0.015;
+    // sx/sy = ยืดหด, lean = เอน, tilt = มงกุฎเอียง
+    let sx = 1 - breath, sy = 1 + breath, lean = 0, lift = 0, tilt = -0.2, crownX = -3, crownDrop = 0;
+    let eyes = 'open', mouth = 'grin', prog = 0;
+    if (pose === 'sleep') { sx = 1.06 - breath; sy = 0.88 + breath * 2; tilt = -0.42; crownX = -12; crownDrop = 4; eyes = 'closed'; mouth = 'sleep'; }
+    else if (pose === 'warn') {
+      prog = Math.max(0, Math.min(1, 1 - k.actT / CQ.PumpkinKing.KING.WIND_FIRE));
+      sx = 1.06 + 0.08 * prog; sy = 1.02; lean = -0.1; eyes = 'squint'; mouth = 'o';
+    } else if (pose === 'call') { sy = 1.03; eyes = 'happy'; mouth = 'laugh'; tilt = -0.3 + Math.sin(time * 18) * 0.08; }
+    else if (pose === 'spit') { sx = 0.97; sy = 1.02; lean = 0.16; tilt = -0.38; eyes = 'squint'; mouth = 'spit'; }
+    else if (pose === 'crouch') { sx = 1.2; sy = 0.7; tilt = -0.08; eyes = 'squint'; mouth = 'clench'; }
+    else if (pose === 'air') { sx = 0.9; sy = 1.12; lift = 1; tilt = -0.32; crownDrop = -7; eyes = 'wide'; mouth = 'clench'; }
+    else if (pose === 'stun') { lean = Math.sin(time * 5) * 0.1 - 0.06; sy = 0.95; tilt = 0.62; crownX = 14; crownDrop = 8; eyes = 'spiral'; mouth = 'wavy'; }
+    else if (pose === 'hit') { sx = 1.08; sy = 0.92; lean = -0.14; tilt = -0.45; eyes = 'hurt'; mouth = 'o'; prog = 0.6; }
+    else if (pose === 'dead') {
+      const q = Math.max(0, Math.min(1, (k.deadT - 0.3) / 0.7));
+      sx = 1 + 0.24 * q; sy = 1 - 0.42 * q; tilt = -0.2 + 1.5 * q; crownX = -3 + 34 * q; crownDrop = 14 * q;
+      eyes = q > 0 ? 'x' : 'wide'; mouth = q > 0 ? 'wavy' : 'o'; prog = 1;
+    }
+    const rx = 42 * sx, ry = 40 * sy;
+
+    ctx.save();
+    if (k.dead && k.deadT > 1.0) ctx.globalAlpha = Math.max(0, 1 - (k.deadT - 1.0) / 0.6);
+    ctx.translate(cx, by);
+    // เงาบนพื้น (อยู่ที่พื้นแม้ตัวลอย)
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ellipse(ctx, 0, k.floorY - k.y, pose === 'air' ? 30 : 48, pose === 'air' ? 4 : 6); ctx.fill();
+    ctx.scale(k.face < 0 ? -1 : 1, 1);
+    if (angry) {
+      // ไอโกรธสีแดง
+      ctx.fillStyle = 'rgba(255,40,20,0.3)';
+      for (let i = 0; i < 7; i++) {
+        const a = Math.PI * (1 + i / 6), f = 1 + 0.12 * Math.sin(time * 11 + i * 2);
+        const x = Math.cos(a), y = Math.sin(a);
+        poly(ctx, [x * 40 - y * 9, -40 + y * 38 + x * 9, x * 64 * f, -40 + y * 60 * f, x * 40 + y * 9, -40 + y * 38 - x * 9]); ctx.fill();
+      }
+    }
+    if (pose === 'call') kingVines(ctx, time);
+    if (pose === 'air') {
+      // รากห้อยใต้ตัว
+      ctx.strokeStyle = '#5fae3e'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      [-18, 0, 18].forEach(function (x, i) {
+        ctx.beginPath(); ctx.moveTo(x, -6); ctx.quadraticCurveTo(x - 8, 6, x - 3 + i * 3, 14); ctx.stroke();
+      });
+    }
+    ctx.rotate(lean);
+    kingCape(ctx, cape, sy, lift, Math.sin(time * 2.6) * 2);
+    if (k.dead && k.deadT > 1.0) {
+      // เหลือเปลือกสองซีก
+      const q = (k.deadT - 1.0) / 0.6;
+      [-1, 1].forEach(function (side) {
+        ctx.save();
+        ctx.translate(side * (6 + q * 10), 0);
+        ctx.rotate(side * (0.25 + q * 0.5));
+        ctx.beginPath(); ctx.rect(side < 0 ? -60 : 0, -60, 60, 64); ctx.clip();
+        kingBody(ctx, P, rx, 22);
+        ctx.restore();
+      });
+    } else {
+      // ก้านเขียว
+      ctx.fillStyle = '#3f7a2a';
+      ctx.fillRect(-6, -ry * 2 - 7, 11, 11);
+      kingBody(ctx, P, rx, ry);
+      const faceY = -ry * 1.22, mouthY = -ry * 0.66;
+      if (pose === 'warn') { ctx.fillStyle = 'rgba(255,90,90,0.55)'; ellipse(ctx, -rx * 0.6, mouthY, 9, 6); ctx.fill(); ellipse(ctx, rx * 0.75, mouthY, 9, 6); ctx.fill(); }
+      kingEyes(ctx, eyes, 6, faceY, ink, time);
+      kingMouth(ctx, mouth, 7, mouthY, ink, prog);
+      if (angry) {
+        // คิ้วขมวดและเส้นเลือดโกรธ
+        ctx.strokeStyle = ink; ctx.lineWidth = 5; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(-20, faceY - 17); ctx.lineTo(0, faceY - 7); ctx.moveTo(32, faceY - 17); ctx.lineTo(12, faceY - 7); ctx.stroke();
+        ctx.strokeStyle = '#ffe0a0'; ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(function (d) {
+          ctx.moveTo(-27 + d[0] * 8, -ry * 1.5 + d[1] * 2); ctx.lineTo(-27 + d[0] * 2, -ry * 1.5 + d[1] * 2); ctx.lineTo(-27 + d[0] * 2, -ry * 1.5 + d[1] * 8);
+        });
+        ctx.stroke();
+      }
+    }
+    ctx.save();
+    ctx.translate(crownX, -ry * 2 + 7 + crownDrop);
+    ctx.rotate(tilt);
+    kingCrown(ctx, white);
+    ctx.restore();
+    if (pose === 'warn') {
+      // ประกายไฟผีถูกสูดเข้าปาก
+      ctx.fillStyle = '#c9ffe4';
+      for (let i = 0; i < 6; i++) {
+        const f = (time * 2 + i / 6) % 1, a = -1.1 + i * 0.44, d = 44 * (1 - f) + 12;
+        ellipse(ctx, 14 + Math.cos(a) * d, -ry * 0.6 + Math.sin(a) * d, 1.5 + f * 2.5, 1.5 + f * 2.5); ctx.fill();
+      }
+    } else if (pose === 'spit') {
+      ctx.fillStyle = 'rgba(125,255,176,0.6)';
+      poly(ctx, [30, -ry * 0.7, 62, -ry * 1.05, 54, -ry * 0.68, 66, -ry * 0.6, 54, -ry * 0.5, 60, -ry * 0.15, 30, -ry * 0.45]); ctx.fill();
+    } else if (pose === 'crouch') {
+      // ฝุ่นดันออกข้างตอนย่อ
+      ctx.fillStyle = 'rgba(210,190,230,0.75)';
+      [-1, 1].forEach(function (s) { ellipse(ctx, s * 56, -4, 7, 4); ctx.fill(); ellipse(ctx, s * 64, -9, 4, 3); ctx.fill(); });
+    }
+    ctx.restore();
+    if (pose === 'stun') {
+      // ดาววนเหนือหัว
+      for (let i = 0; i < 3; i++) {
+        const a = time * 4 + i * Math.PI * 2 / 3, x = cx + Math.cos(a) * 34, y = by - 100 + Math.sin(a) * 9;
+        poly(ctx, [x, y - 7, x + 2, y - 2, x + 7, y, x + 2, y + 2, x, y + 7, x - 2, y + 2, x - 7, y, x - 2, y - 2]);
+        paint(ctx, '#ffe95a', '#4a2a02', 1.2);
+      }
+    } else if (pose === 'sleep') {
+      ctx.fillStyle = '#e6dcff';
+      ctx.textAlign = 'center';
+      for (let i = 0; i < 3; i++) {
+        const t = (time * 0.6 + i / 3) % 1;
+        ctx.font = '800 ' + Math.round(12 + t * 8) + 'px Kanit, system-ui, sans-serif';
+        ctx.globalAlpha = Math.sin(t * Math.PI);
+        ctx.fillText('Z', cx + (k.face < 0 ? -1 : 1) * (30 + t * 22), by - 72 - t * 36);
+      }
+      ctx.globalAlpha = 1;
+    }
+  };
+
+  /** ตราบนโล่: ม่วง = ตรากลมลายพระจันทร์ / ส้ม = ตราเหลี่ยมลายสี่เหลี่ยม (ลายเดียวกับบล็อกสวิตช์) */
+  function shieldBadge(c, color) {
+    const P = BLOCK[color];
+    if (color === 'purple') { ellipse(c, 16, 16, 15, 15); paint(c, P.dark, P.light, 2); moonMark(c, P); }
+    else { c.beginPath(); c.rect(1, 1, 30, 30); paint(c, P.mid, P.light, 2); squareMark(c, P, P.line); }
+  }
+
+  /** โล่ผีรอบบอส (ไม่วาดตอนหลับ โล่แตก หรือแพ้) ม่วง = วงกลม ส้ม = แปดเหลี่ยม กลางโปร่งเห็นหน้าบอส */
+  Renderer.prototype.drawKingShield = function (k, time) {
+    if (!k.shield || k.dead || k.state === 'sleep') return;
+    const ctx = this.ctx, color = k.shield, R = KING_SHIELD_R;
+    const x = k.x + k.w / 2, y = k.y + k.h - KING_SHIELD_Y;
+    if (x + R + 16 < this.cx || x - R - 16 > this.cx + this.viewW) return;
+    const P = BLOCK[color];
+    const ring = function (r) {
+      ctx.beginPath();
+      if (color === 'purple') ctx.arc(x, y, r, 0, Math.PI * 2);
+      else {
+        for (let i = 0; i < 8; i++) {
+          const a = (i + 0.5) * Math.PI / 4;
+          ctx.lineTo(x + Math.cos(a) * r * 1.05, y + Math.sin(a) * r * 1.05);
+        }
+        ctx.closePath();
+      }
+    };
+    ctx.save();
+    ring(R);
+    ctx.fillStyle = color === 'purple' ? 'rgba(160,100,255,0.16)' : 'rgba(255,150,50,0.16)';
+    ctx.fill();
+    ctx.strokeStyle = P.line; ctx.lineWidth = 6; ctx.stroke();
+    ctx.strokeStyle = P.light; ctx.lineWidth = 3; ctx.stroke();
+    ring(R - 7 + Math.sin(time * 5));
+    ctx.globalAlpha = 0.6; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.globalAlpha = 1;
+    const badge = this.sprite('kshield_' + color, 32, 32, function (c) { shieldBadge(c, color); });
+    for (let i = 0; i < 8; i++) {
+      const a = time * 0.4 + i * Math.PI / 4;
+      ctx.drawImage(badge, x + Math.cos(a) * R - 10, y + Math.sin(a) * R - 10, 20, 20);
+    }
+    ctx.restore();
+  };
+
+  /** คลื่นทุบพื้น: ม้วนไฟผีสูง ~22 เอียงไปทางที่วิ่ง พร้อมเศษหิน */
+  Renderer.prototype.drawWave = function (w, time) {
+    const ctx = this.ctx;
+    if (w.x + 40 < this.cx || w.x - 40 > this.cx + this.viewW) return;
+    const f = Math.sin(w.t * 30) * 2;
+    ctx.save();
+    ctx.translate(w.x, w.y);
+    ctx.scale(w.dir, 1);
+    ctx.fillStyle = 'rgba(125,255,176,0.3)';
+    ellipse(ctx, 0, -6, 20, 15); ctx.fill();
+    poly(ctx, [-22, 0, -13, -11 + f, -9, -6, -2, -20 - f, 2, -11, 13, -23 + f, 12, -11, 16, 0]);
+    paint(ctx, '#2ecc71', '#0e3d22', 2);
+    poly(ctx, [-11, 0, -4, -11 - f, 0, -6, 9, -16 + f, 8, -7, 12, 0]);
+    paint(ctx, '#b8ffd6');
+    ctx.fillStyle = '#e8fff2';
+    ctx.fillRect(-2, -4, 12, 4);
+    ctx.fillStyle = '#b9aed0';
+    ctx.fillRect(-19, -16 - f, 4, 4); ctx.fillRect(-25, -7 + f, 3, 3);
+    ctx.restore();
+  };
+
   // ── ความมืดสลัว (ข้อกำหนด §6.5) ───────────────────────────────
   // offscreen canvas ขนาด view ที่ความละเอียดครึ่งหน่วยโลก (แสงนุ่มอยู่แล้ว) สร้างใหม่เฉพาะตอนขนาดเปลี่ยน
   // แสงที่อยู่กับที่ (เทียน/โคม/สวิตช์) อบไว้ใน "แผนที่แสงคงที่" ทั้งด่านครั้งเดียวต่อด่าน
@@ -875,7 +1261,7 @@
   // ขอบเผื่อรอบแผนที่แสงคงที่: clampCam ให้กล้องขึ้นเหนือด่านได้ 3 ช่อง + จอสั่นได้ถึง ~10 หน่วย
   // (ส่วนที่ยังเลยขอบเผื่อไปอีก drawDarkness เติมสีมืดให้เอง)
   const DARK_PAD = 4 * T;
-  const DARK_LIGHT = { fire: 3.8 * T, ball: 1.5 * T, sw: 1.2 * T, coin: 1.1 * T, decor: 1.4 * T };
+  const DARK_LIGHT = { fire: 3.8 * T, ball: 1.5 * T, sw: 1.2 * T, coin: 1.1 * T, decor: 1.4 * T, king: 3.8 * T, wave: 1.5 * T };
   // ความแรงของแสงที่ขยับได้: เหรียญเรืองพอให้เห็นในความมืดจัด / ฟักทองยิงไฟเป็นแหล่งแสง (ตอนเตือนสว่างเต็ม)
   const DARK_COIN_A = 0.7, DARK_FIRE_A = 0.9;
   // บล็อกสวิตช์เจาะความมืดเป็นสี่เหลี่ยมพอดีช่อง ขอบ/เส้นประจึงยังคมแม้อยู่นอกวงแสง (บล็อกโปร่งจางกว่าจึงเจาะมากกว่า)
@@ -1032,6 +1418,14 @@
     }
     if (g.fires) {
       for (let i = 0; i < g.fires.length; i++) light(g.fires[i].x, g.fires[i].y, DARK_LIGHT.ball, 0.9);
+    }
+    // สเตจบอสราชาฟักทอง: บอสมองเห็นได้ตลอดที่อยู่ในจอ (แม้หลับ) และคลื่นสว่างในตัว
+    if (g.stage.bossKind === 'king') {
+      const b = g.boss;
+      if (b && !(b.dead && b.deadT > 1.6)) light(b.x + b.w / 2, b.y + b.h / 2, DARK_LIGHT.king, 1, 'pool');
+      if (g.waves) {
+        for (let i = 0; i < g.waves.length; i++) light(g.waves[i].x, g.waves[i].y - CQ.PumpkinKing.KING.WAVE_H / 2, DARK_LIGHT.wave, 1, 'pool');
+      }
     }
     const p = g.deathAnim || g.player;
     light(p.x + p.w / 2, p.y + p.h / 2, dk.radius, 1, 'pool');

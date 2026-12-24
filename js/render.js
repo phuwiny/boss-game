@@ -982,8 +982,8 @@
     }
     if (haunted) this.hauntedCeilingDecor(decor, lv); // ใยแมงมุมตามมุมเพดาน (render-haunted.js)
     if (lv.start) decor.push({ k: 'sign', x: (lv.start.tx + 3) * T + 16, y: (lv.start.ty + 1) * T, back: true });
-    if (lv.boss) {
-      // บัลลังก์ด้านหลังบอส
+    if (lv.boss && !haunted) {
+      // บัลลังก์ด้านหลังบอส (ปราสาทเท่านั้น: สเตจ 4 ใช้ราชาฟักทอง)
       decor.push({ k: 'throne', x: (lv.boss.tx + 1.5) * T, y: (lv.boss.ty + 1) * T, back: true });
     }
     this.decor = decor;
@@ -1309,7 +1309,14 @@
       for (let i = 0; i < g.spawners.length; i++) this.drawSpawner(g.spawners[i], time);
       for (let i = 0; i < g.rocks.length; i++) this.drawRock(g.rocks[i]);
     }
-    if (g.boss) this.drawBoss(g.boss, time);
+    if (g.stage && g.stage.bossKind === 'king') {
+      // ราชาฟักทอง โล่ และคลื่น (render-haunted.js)
+      if (g.boss) {
+        this.drawKing(g.boss, time);
+        this.drawKingShield(g.boss, time);
+      }
+      if (g.waves) for (let i = 0; i < g.waves.length; i++) this.drawWave(g.waves[i], time);
+    } else if (g.boss) this.drawBoss(g.boss, time);
     if (g.deathAnim) this.drawHero(g.deathAnim, g, time, true);
     else if (!(g.player.invuln > 0 && Math.floor(time * 18) % 2 === 0)) this.drawHero(g.player, g, time, false);
     if (g.shots) {
