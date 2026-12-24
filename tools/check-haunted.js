@@ -487,4 +487,81 @@ t('fixedCoins กฎ 5: ตรวจทีละห้องจากเช็�
   same(o2.warns, ['  ⚠ ทางลัด Mew: เหรียญ (13, 8) ห้อง 1 (ส้ม)']);
 });
 
+// ── บอสในกติกา fixedCoins + สเตจ 4 จริง (ห้อง 7) ───────────────────
+// ใช้ CL.CQ ซึ่ง tools/check-level.js โหลด js/stage-haunted.js ไว้แล้ว
+const haunted = CL.CQ.STAGES.find(s => s.id === 'haunted');
+const hauntedLevel = () => CL.CQ.parseLevel(haunted.sections, { staticPlatforms: true });
+const ROOM7 = 248;
+
+t('สเตจ 4: 288 ช่อง 7 ห้อง เหรียญ 40 ไอเทมเดิม และบอสในห้อง 7', function () {
+  const lv = hauntedLevel();
+  same(lv.errors, []);
+  assert.strictEqual(lv.w, 288);
+  assert.strictEqual(lv.rooms.length, 7);
+  same(lv.rooms[6], { tx0: ROOM7, tx1: 287 });
+  assert.strictEqual(lv.coins.length, 40);
+  same(lv.items.map(i => i.type).sort(), ['heart', 'heart', 'heart', 'mush']);
+  same([lv.boss.tx, lv.boss.ty], [ROOM7 + 33, 13]);
+  same([haunted.boss, haunted.bossKind, haunted.bossCoins, haunted.recordVer], [true, 'king', 5, { normal: 'v3', timed: 'v2' }]);
+});
+t('bossTargets: จุดเหรียญจากบอส tx-8..tx+2, ty-1..ty; ด่านไม่มีบอสได้รายการว่าง', function () {
+  const tg = CL.bossTargets({ boss: { tx: 20, ty: 13 } });
+  assert.strictEqual(tg.length, 22);
+  const cells = new Set(tg.map(c => c.tx + ',' + c.ty));
+  assert.strictEqual(cells.size, 22);
+  ['12,12', '22,12', '12,13', '22,13'].forEach(c => assert.ok(cells.has(c), c));
+  assert.ok(tg.every(c => c.what === 'จุดเหรียญจากบอส'));
+  same(CL.bossTargets(parseFixed(rooms2())), []);
+});
+t('fixedCoins กฎ 1/3: จุดเหรียญจากบอสที่เข้าไม่ถึง = fail', function () {
+  // ห้อง 1 (เริ่มคอลัมน์ 8): บอสที่ (20, 13) ผนังทึบคอลัมน์ 17 ปิดจุดเหรียญฝั่งขวา
+  const lv = parseFixed([rooms2()[0], grid(16, [[0, 13, 'C'], [12, 13, 'X']])]);
+  for (let y = 0; y <= 13; y++) lv.tiles[y * lv.w + 17] = CL.CQ.TILE.BRICK;
+  const o = collector(); CL.fixedReach(lv, 'ทดสอบ', [clBobo], o);
+  ['จากจุดเริ่ม', 'ห้อง 1 จากเช็กพอยต์ (ม่วง)', 'ห้อง 1 จากเช็กพอยต์ (ส้ม)'].forEach(function (where) {
+    assert.ok(o.fails.some(m => m.indexOf(where) >= 0 && m.indexOf('จุดเหรียญจากบอส ช่อง (22, 13)') >= 0), where + '\n' + o.fails.join('\n'));
+  });
+});
+
+t('สเตจ 4: ห้อง 1–6 ตรงกับ commit 9fe65bb', function () {
+  const src = require('child_process').execFileSync('git', ['show', '9fe65bb:js/stage-haunted.js'], { cwd: ROOT, encoding: 'utf8' });
+  const old = { CQ: { STAGES: [] } };
+  old.window = old;
+  vm.runInNewContext(src, old);
+  const before = old.CQ.STAGES[0].sections;
+  assert.strictEqual(before.length, 6);
+  same(haunted.sections.slice(0, 6), JSON.parse(JSON.stringify(before)));
+});
+t('สเตจ 4 ห้อง 7: Bobo ขึ้นแท่นทั้งสองได้จากเช็กพอยต์ทั้งสองสี', function () {
+  const lv = hauntedLevel(), room = lv.rooms[6];
+  const cp = lv.checkpoints.find(c => c.tx >= room.tx0 && c.tx <= room.tx1);
+  const tg = [{ tx: ROOM7 + 7, ty: 10 }, { tx: ROOM7 + 15, ty: 10 }];
+  ['purple', 'orange'].forEach(function (sw) {
+    const got = reach(CL.CQ, lv, clBobo, tg, { start: cp, sw: sw, bounds: room }).got;
+    assert.strictEqual(got.size, 2, sw + ': ได้ ' + got.size);
+  });
+});
+// ทางลัดย้อนกลับ: Mew จากเช็กพอยต์ห้อง 7 ไปเก็บ 2 เหรียญปลายระเบียงห้อง 6
+// เริ่มสีม่วงอย่างเดียวพอ เพราะสลับสวิตช์ในห้องได้ BFS จึงครอบคลุมสีส้มด้วย (จำลอง Mew รอบละราว 1 นาที)
+function mewBackdoor(removeWall) {
+  const lv = hauntedLevel(), room7 = lv.rooms[6];
+  const tg = lv.coins.filter(c => c.tx >= 204 + 35 && c.tx <= lv.rooms[5].tx1 && c.ty < 5).map(c => ({ tx: c.tx, ty: c.ty }));
+  assert.strictEqual(tg.length, 2);
+  if (removeWall) {
+    for (let ty = 2; ty <= 9; ty++) {
+      assert.strictEqual(lv.tiles[ty * lv.w + ROOM7], CL.CQ.TILE.BRICK, 'ต้องมีผนังที่แถว ' + ty);
+      lv.tiles[ty * lv.w + ROOM7] = CL.CQ.TILE.EMPTY;
+    }
+  }
+  const cp = lv.checkpoints.find(c => c.tx >= room7.tx0 && c.tx <= room7.tx1);
+  const clMew = CL.CQ.CHARACTERS.find(c => c.id === 'mew');
+  return reach(CL.CQ, lv, clMew, tg, { start: cp, airJumps: true, ledgeFloat: true, bounds: { tx0: 239, tx1: 266 } }).got.size;
+}
+t('สเตจ 4 ห้อง 7: Mew เก็บเหรียญปลายห้อง 6 จากด้านหลังไม่ได้', function () {
+  assert.strictEqual(mewBackdoor(false), 0);
+});
+t('สเตจ 4 ห้อง 7: ถ้าไม่มีผนังคอลัมน์ 248 Mew เก็บได้ 2 เหรียญ (เทสต์จับทางลัดได้จริง)', function () {
+  assert.strictEqual(mewBackdoor(true), 2);
+});
+
 console.log('\nผ่านทั้งหมด ' + n + ' ข้อ');

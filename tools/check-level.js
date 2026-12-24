@@ -115,13 +115,19 @@ function checkStage(stage) {
   // เป้าหมายที่ต้องเข้าถึงได้: เหรียญตายตัว + ทุกจุดใน spawn pool (+ จุดที่เหรียญจากบอสอาจตก)
   const targets = lv.coins.map(function (c) { return { tx: c.tx, ty: c.ty, what: 'เหรียญตายตัว' }; })
     .concat(pool.map(function (s) { return { tx: s.tx, ty: s.ty, what: 'จุดสุ่ม' }; }));
-  if (lv.boss) {
-    for (let tx = lv.boss.tx - 8; tx <= lv.boss.tx + 2; tx++) {
-      for (let ty = lv.boss.ty - 1; ty <= lv.boss.ty; ty++) targets.push({ tx: tx, ty: ty, what: 'จุดเหรียญจากบอส' });
-    }
-  }
+  targets.push.apply(targets, bossTargets(lv));
   chars.forEach(function (ch) { checkReach(lv, ch, targets, label); });
   checkDaily(lv, pool, stage);
+}
+
+/** จุดที่เหรียญจากบอสอาจตกลงมา (เขตที่บอสเดิน) ใช้ร่วมกันโดย Boss Stage และสเตจ fixedCoins ที่มีบอส */
+function bossTargets(lv) {
+  const out = [];
+  if (!lv.boss) return out;
+  for (let tx = lv.boss.tx - 8; tx <= lv.boss.tx + 2; tx++) {
+    for (let ty = lv.boss.ty - 1; ty <= lv.boss.ty; ty++) out.push({ tx: tx, ty: ty, what: 'จุดเหรียญจากบอส' });
+  }
+  return out;
 }
 
 // ── BFS (tools/lib/reach.js) ─────────────────────────────────────
@@ -155,6 +161,7 @@ const SW_NAME = { purple: 'ม่วง', orange: 'ส้ม' };
  * กติกาสเตจ fixedCoins (ใช้ทั้งตอนตรวจสเตจจริงและในเทสต์ tools/check-haunted.js)
  *   จำนวนเหรียญ/ไอเทม, กฎ 1 (เข้าถึงจากจุดเริ่ม), กฎ 3 (แต่ละห้องเข้าถึงจากเช็กพอยต์ทั้งสองสถานะ),
  *   กฎ 4 (ตำแหน่งสวิตช์/ราง/เช็กพอยต์), กฎ 5 (เตือนทางลัดของ Mew)
+ *   ด่านที่มีบอส กฎ 1 และกฎ 3 รวมจุดเหรียญจากบอสด้วย
  * out = { fail, warn, log }
  */
 function checkFixed(lv, label, chars, out) {
@@ -214,7 +221,8 @@ function fixedLayout(lv, label, out) {
 
 const fixedTargets = function (lv) {
   return lv.coins.map(function (c) { return { tx: c.tx, ty: c.ty, what: 'เหรียญ' }; })
-    .concat(lv.items.map(function (it) { return { tx: it.tx, ty: it.ty, what: 'ไอเทม ' + it.type }; }));
+    .concat(lv.items.map(function (it) { return { tx: it.tx, ty: it.ty, what: 'ไอเทม ' + it.type }; }))
+    .concat(bossTargets(lv));
 };
 
 /** กฎ 1 และกฎ 3 */
@@ -321,4 +329,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { CQ: CQ, checkReach: checkReach, checkFixed: checkFixed, fixedCounts: fixedCounts, fixedLayout: fixedLayout, fixedReach: fixedReach, mewShortcuts: mewShortcuts };
+module.exports = { CQ: CQ, bossTargets: bossTargets, checkReach: checkReach, checkFixed: checkFixed, fixedCounts: fixedCounts, fixedLayout: fixedLayout, fixedReach: fixedReach, mewShortcuts: mewShortcuts };
