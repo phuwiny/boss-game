@@ -1,8 +1,10 @@
 /* QA บอสราชาฟักทอง (สเตจ 4) ในเบราว์เซอร์จริง (Playwright Chromium)
- *   node tools/2026-12-24_qa-king.cjs [phase]      phase: visual (ค่าเริ่มต้น) | fight
+ *   node tools/2026-12-24_qa-king.cjs [phase]      phase: visual (ค่าเริ่มต้น) | fight | music
  *   visual: วาง state บอส/โล่/คลื่นเอง แล้วตรวจภาพที่ 1366×768, 390×844, 844×390
  *           หลังวาง state แล้วไม่เดินเกมอีก ภาพจึงไม่โดน main.js แก้
  *   fight:  เล่นห้องบอสผ่าน main.js จริงด้วยคีย์บอร์ด/คลิกจริง (วาง state เฉพาะตอนจัดฉาก)
+ *   music:  เพลงของสเตจ 4 ผ่าน main.js จริง ใช้ AudioContext จำลองที่เดินเวลาเอง จึงรู้ได้จากโน้ตที่ถูกสั่งจริง
+ *           ว่าเล่นเพลงไหน ตำแหน่งไหน จังหวะเท่าไร (ไม่ได้ฟังเสียง)
  *   QA_PORT (ค่าเริ่มต้น 8021) / QA_OUT=<โฟลเดอร์ screenshot> / QA_DPR (ค่าเริ่มต้น 1)
  * นาฬิกาของหน้าเว็บอยู่ในมือสคริปต์ และ fight ใช้ Math.random ที่มี seed ผลจึงซ้ำได้ทุกรอบไม่ขึ้นกับความเร็วเครื่อง
  * มี assertion ไหน FAIL จะจบด้วย exit code 1 (phase ที่ไม่รู้จักจบด้วย 2)
@@ -359,6 +361,7 @@ async function openMenu(browser, o) {
   const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, deviceScaleFactor: DPR });
   await context.addInitScript(freezeClock);
   await context.addInitScript(seedRandom, 20261224);
+  if (o.init) await context.addInitScript(o.init);
   await context.addInitScript(kv => { for (const k in kv) localStorage.setItem(k, kv[k]); }, Object.assign({ 'coinquest.char': o.id || 'bobo' }, o.store));
   const page = await context.newPage();
   const errors = [];
@@ -893,13 +896,294 @@ async function fight(browser) {
     ['damage', damageScene], ['summon', summonScene], ['reset', resetScene], ['late death', lateDeathScene],
     ['behind', behindScene], ['pause', pauseScene], ['win normal', winScene, 'normal'], ['win timed', winScene, 'timed']
   ];
-  // แต่ละฉากมี page ของตัวเองและรันพร้อมกัน ฉากที่ล้มกลางทาง = FAIL
+  await runScenes(browser, scenes);
+}
+
+// ── music ───────────────────────────────────────────────────────
+/**
+ * ก่อนสคริปต์เกม: AudioContext จำลองที่เวลาเดินเฉพาะตอนเรียก __au.run และจดโน้ตทุกตัวที่เข้า musicBus
+ * (gain ตัวที่ 3 ที่ js/audio.js สร้าง) กับไฟล์เพลงทุกไฟล์ที่สั่งเล่นผ่าน <audio>
+ */
+function fakeAudio() {
+  const au = window.__au = { t: 0, log: [], gains: [], timers: new Map(), seq: 0, files: [] };
+  window.setInterval = fn => { au.timers.set(++au.seq, fn); return au.seq; };
+  window.clearInterval = id => { au.timers.delete(id); };
+  au.run = sec => { for (let i = Math.round(sec / 0.05); i > 0; i--) { au.t += 0.05; au.timers.forEach(fn => fn()); } };
+  const param = () => ({ value: 1, setValueAtTime(v) { if (this.first === undefined) this.first = v; }, exponentialRampToValueAtTime(v) { if (this.peak === undefined) this.peak = v; } });
+  const node = extra => Object.assign({ connect(d) { this.out = d; } }, extra);
+  window.AudioContext = function () {
+    const ac = { state: 'running', sampleRate: 8000, destination: {}, resume() {} };
+    Object.defineProperty(ac, 'currentTime', { get: () => au.t });
+    ac.createGain = () => { const g = node({ context: ac, gain: param() }); au.gains.push(g); return g; };
+    ac.createBuffer = (c, n) => ({ getChannelData: () => new Float32Array(n) });
+    ac.createBufferSource = () => node({ start() {}, stop() {} });
+    ac.createBiquadFilter = () => node({ frequency: {} });
+    ac.createOscillator = () => {
+      const o = node({ frequency: param() });
+      o.start = t => { o.t = t; };
+      o.stop = () => { if (o.out.out === au.gains[2]) au.log.push({ t: o.t, sig: o.type + ' ' + o.frequency.first.toFixed(2) + ' ' + o.out.gain.peak }); };
+      return o;
+    };
+    return ac;
+  };
+  HTMLMediaElement.prototype.play = function () { au.files.push(this.getAttribute('src')); return Promise.resolve(); };
+}
+
+/**
+ * ในหน้าเว็บ: ดึงโน้ตที่สั่งไว้ทั้งหมดออกมา แล้วเทียบว่าเป็นเพลง id ต่อเนื่องตั้งแต่ step from ที่จังหวะปกติ
+ * คืน next = step ถัดจากโน้ตสุดท้าย (ใช้ตรวจว่าเล่นต่อจากเดิม)
+ */
+function takeNotes([id, from]) {
+  const CQ = window.CQ, song = CQ.SONGS[id], sec = 60 / song.bpm / 2, au = window.__au;
+  const notes = au.log.splice(0), groups = [];
+  notes.forEach(n => {
+    const last = groups[groups.length - 1];
+    if (last && Math.abs(last.t - n.t) < 1e-6) last.sig.push(n.sig); else groups.push({ t: n.t, sig: [n.sig] });
+  });
+  const want = i => CQ.songStep(song, i % song.steps).map(e => e.type + ' ' + (440 * Math.pow(2, (e.midi - 69) / 12)).toFixed(2) + ' ' + e.vol).sort().join();
+  const out = { ok: false, songId: CQ.Audio.songId, n: groups.length, from: from, next: from };
+  if (!groups.length) return Object.assign(out, { why: 'no notes' });
+  let i = from, first = null;
+  for (const g of groups) {
+    while (!want(i)) i++;
+    if (first === null) first = i;
+    const got = g.sig.sort().join(), dt = g.t - groups[0].t - (i - first) * sec;
+    if (got !== want(i) || Math.abs(dt) > 1e-6) return Object.assign(out, { why: 'step ' + i, got: got, want: want(i), dt: dt });
+    i++;
+  }
+  return Object.assign(out, { ok: true, next: i, t0: groups[0].t, t1: groups[groups.length - 1].t });
+}
+
+/** เดินเวลาเสียง sec วินาที แล้วตรวจว่าเป็นเพลง id ตั้งแต่ step from (คืนผลของ takeNotes) */
+async function plays(page, name, id, from, sec) {
+  await page.evaluate(s => window.__au.run(s), sec || 3);
+  const r = await page.evaluate(takeNotes, [id, from]);
+  check(name, r.ok && r.songId === id && r.n >= 4, r);
+  return r;
+}
+
+/** เดินเวลาเสียงแล้วต้องไม่มีโน้ตเพลงใหม่เลย */
+async function silent(page, name) {
+  const n = await page.evaluate(() => { window.__au.run(30); return window.__au.log.splice(0).length; });
+  check(name, n === 0, n);
+}
+
+const songId = page => page.evaluate(() => CQ.Audio.songId);
+const tempoNow = page => page.evaluate(() => window.__tempo);
+
+async function openMusic(browser) {
+  const h = await openMenu(browser, { init: fakeAudio });
+  await h.page.evaluate(() => {
+    const set = CQ.Audio.setTempo;
+    window.__tempo = 1;
+    CQ.Audio.setTempo = m => { window.__tempo = m; set(m); };
+  });
+  // คลิกเลือกสเตจเป็นการแตะครั้งแรก เพลงเมนูเริ่มในรอบถัดไปของ event loop
+  await h.page.waitForFunction(() => window.__au.timers.size === 1);
+  return h;
+}
+
+async function press(page, id) {
+  await page.locator(id).click();
+  await step(page, 2);
+}
+async function pause(page) {
+  await page.keyboard.press('KeyP');
+  await step(page, 2);
+  need('หยุดเกมแล้ว', await page.evaluate(() => CQ.debug.state === 'paused'));
+}
+/** ยิงนัดสุดท้ายด้วยคีย์บอร์ดจริง */
+async function finishKing(page) {
+  await setBoss(page, { angered: true, shield: null, openT: FAR, hp: 1 });
+  await page.evaluate(() => { CQ.debug.game.player.invuln = 1e9; });
+  need('บอสแพ้', await hold(page, ['ArrowRight', 'KeyX'], g => g.boss.dead, 300));
+  await step(page, 2);
+}
+const lateNote = (before, after) => after.t0 > before.t1;
+
+async function musicFlow(browser, tag) {
+  const { context, page, errors } = await openMusic(browser);
+  const menu = await plays(page, tag + 'title plays the menu song', 'menu', 0);
+  await press(page, '#btn-normal');
+  let r = await plays(page, tag + 'Stage 4 starts the exploration song at step 0', 'hauntedExplore', 0, 6);
+  check(tag + 'starting Stage 4 from the title does not overlap menu notes', r.ok && menu.ok && lateNote(menu, r), { menu: menu.t1, explore: r.t0 });
+
+  await pause(page);
+  await silent(page, tag + 'pause is silent');
+  await press(page, '#btn-resume');
+  r = await plays(page, tag + 'resume continues the exploration song', 'hauntedExplore', r.next);
+  check(tag + 'exploration position had advanced', r.next > 20, r.next);
+
+  await pause(page);
+  await press(page, '#btn-restart');
+  r = await plays(page, tag + 'restart while exploring starts the song over', 'hauntedExplore', 0);
+
+  await wakeCalm(page);
+  let b = await plays(page, tag + 'waking the king switches to the boss song at step 0, tempo 1', 'hauntedBoss', 0, 5);
+  check(tag + 'boss tempo multiplier is 1', await tempoNow(page) === 1, await tempoNow(page));
+  check(tag + 'switching to the boss song does not overlap', b.ok && r.ok && lateNote(r, b), { explore: r.t1, boss: b.t0 });
+
+  await pause(page);
+  await silent(page, tag + 'pause in the fight is silent');
+  await press(page, '#btn-resume');
+  b = await plays(page, tag + 'resume in the fight continues the boss song', 'hauntedBoss', b.next);
+
+  // สลับแท็บระหว่างสู้บอส
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await step(page, 2);
+  await silent(page, tag + 'hidden tab is silent');
+  await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
+  await silent(page, tag + 'coming back stays silent until resume');
+  const now = await page.evaluate(() => window.__au.t);
+  await press(page, '#btn-resume');
+  const burst = await page.evaluate(now => window.__au.log.filter(n => n.t < now || n.t > now + 0.25).length, now);
+  check(tag + 'no catch-up burst after a hidden tab', burst === 0, burst);
+  b = await plays(page, tag + 'after a hidden tab: same song, same position', 'hauntedBoss', b.next);
+
+  await pause(page);
+  await press(page, '#btn-restart');
+  await plays(page, tag + 'restart in the fight starts exploration over', 'hauntedExplore', 0);
+
+  await wakeCalm(page);
+  await plays(page, tag + 'second fight starts the boss song over', 'hauntedBoss', 0);
+  await pause(page);
+  await press(page, '#btn-checkpoint');
+  r = await plays(page, tag + 'return to checkpoint: exploration song', 'hauntedExplore', 0);
+  check(tag + 'king is asleep after returning', await page.evaluate(() => CQ.debug.game.boss.state) === 'sleep');
+
+  // พลาดก่อนชนะ: ลูกไฟโดนผู้เล่นที่เหลือ 1 ขีด
+  await wakeCalm(page);
+  await plays(page, tag + 'boss song before dying', 'hauntedBoss', 0);
+  await page.evaluate(() => {
+    const g = CQ.debug.game, p = g.player;
+    p.hp = 1; p.invuln = 0;
+    g.fires.push({ x: p.x + p.w / 2, y: p.y + 14, vx: 0, vy: 0, r: 8, kind: 'ghost', t: 0, life: 5 });
+  });
+  need('ตาย', await until(page, g => g.deathAnim !== null, 10));
+  need('เกิดใหม่', await until(page, g => g.deathAnim === null, 120));
+  await step(page, 2);
+  await plays(page, tag + 'after dying: exploration song', 'hauntedExplore', 0);
+
+  await wakeCalm(page);
+  b = await plays(page, tag + 'boss song before the last hit', 'hauntedBoss', 0);
+  await finishKing(page);
+  r = await plays(page, tag + 'king down: exploration song', 'hauntedExplore', 0);
+  await pause(page);
+  await press(page, '#btn-resume');
+  r = await plays(page, tag + 'after the win over the king, pause and resume keep exploration', 'hauntedExplore', r.next);
+  await pause(page);
+  await press(page, '#btn-checkpoint');
+  await plays(page, tag + 'after the king is down, checkpoint return keeps exploration going', 'hauntedExplore', r.next);
+
+  await pause(page);
+  await press(page, '#btn-home');
+  await plays(page, tag + 'back to title plays the menu song', 'menu', 0);
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+async function musicMute(browser, tag) {
+  const { context, page, errors } = await openMusic(browser);
+  const vol = () => page.evaluate(() => window.__au.gains[2].gain.value);
+  await press(page, '#btn-normal');
+  await pause(page);
+  await press(page, '#btn-pause-music');
+  await press(page, '#btn-resume');
+  await page.evaluate(() => window.__au.log.splice(0));
+  await wakeCalm(page);
+  check(tag + 'muted: waking the king stays silent', await vol() === 0, await vol());
+  const b = await plays(page, tag + 'muted: song state still follows to the boss song', 'hauntedBoss', 0);
+  await pause(page);
+  await press(page, '#btn-pause-music');
+  await press(page, '#btn-resume');
+  check(tag + 'unmuted: music bus is audible', await vol() > 0, await vol());
+  await plays(page, tag + 'unmuted mid-fight gives the boss song', 'hauntedBoss', b.next);
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+async function musicWin(browser, tag, mode) {
+  const { context, page, errors } = await openMusic(browser);
+  const button = mode === 'timed' ? '#btn-timed' : '#btn-normal';
+  await page.evaluate(() => window.__au.log.splice(0)); // โน้ตเพลงเมนูก่อนกดเริ่ม
+  await press(page, button);
+  let r = await plays(page, tag + 'start: exploration at step 0', 'hauntedExplore', 0, 5);
+  await pause(page);
+  await press(page, '#btn-restart');
+  r = await plays(page, tag + 'restart: exploration at step 0', 'hauntedExplore', 0, 5);
+  if (mode === 'timed') {
+    await wakeCalm(page);
+    await plays(page, tag + 'boss song', 'hauntedBoss', 0);
+    check(tag + 'tempo 1 in the fight', await tempoNow(page) === 1);
+    await page.evaluate(() => { const g = CQ.debug.game; g.time = g.limit - 9; });
+    await step(page, 2);
+    check(tag + 'last 10 seconds still speed up (1.15), also during the fight', await tempoNow(page) === 1.15, await tempoNow(page));
+    await page.evaluate(() => { const g = CQ.debug.game; g.time = g.limit; });
+  } else {
+    await page.evaluate(() => {
+      const g = CQ.debug.game, p = g.player, c = g.coins.find(c => !c.boss);
+      g.collected = g.goal - 1;
+      c.x = p.x + p.w / 2; c.y = p.y + p.h / 2;
+    });
+  }
+  need('จบเกม', await until(page, () => CQ.debug.state === 'cleared', 30));
+  await page.evaluate(() => window.__au.log.splice(0));
+  need('หน้าสรุปผล', await until(page, () => CQ.debug.state === 'won', 200));
+  await silent(page, tag + 'result screen has no music');
+  await step(page, 60);
+  await press(page, '#btn-again');
+  await plays(page, tag + 'play again: exploration at step 0', 'hauntedExplore', 0);
+  check(tag + 'tempo back to 1', await tempoNow(page) === 1, await tempoNow(page));
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+async function musicStages(browser, tag) {
+  const { context, page, errors } = await openMusic(browser);
+  let menu = await plays(page, tag + 'title plays the menu song', 'menu', 0, 5);
+  for (const st of ['grassland', 'forest', 'castle']) {
+    const file = await page.evaluate(id => CQ.getStage(id).music, st);
+    const files = () => page.evaluate(() => window.__au.files.splice(0));
+    await page.locator('.stage-' + st).click();
+    await files();
+    await press(page, '#btn-normal');
+    let got = await files();
+    check(tag + st + ' requests its mp3', !!file && JSON.stringify(got) === JSON.stringify([file]), { file, got });
+    await silent(page, tag + st + ' plays no synth notes');
+    check(tag + st + ' leaves the synth song id alone', await songId(page) === 'menu', await songId(page));
+    await pause(page);
+    await press(page, '#btn-resume');
+    got = await files();
+    check(tag + st + ' resume requests the same mp3', JSON.stringify(got) === JSON.stringify([file]), got);
+    if (st === 'castle') {
+      await page.evaluate(() => { const g = CQ.debug.game; g.boss.state = 'fight'; g.player.invuln = 1e9; });
+      await step(page, 2);
+      check(tag + 'castle boss keeps tempo 1.12', await tempoNow(page) === 1.12, await tempoNow(page));
+    }
+    await pause(page);
+    await press(page, '#btn-home');
+    // เหมือนเดิม: เพลงเมนูเล่นต่อจากที่ค้างไว้เมื่อกลับจากสเตจที่ใช้ mp3
+    menu = await plays(page, tag + 'title after ' + st + ': menu song carries on', 'menu', menu.next);
+  }
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+async function music(browser) {
+  await runScenes(browser, [['flow', musicFlow], ['mute', musicMute], ['win normal', musicWin, 'normal'], ['win timed', musicWin, 'timed'], ['stages 1-3', musicStages]]);
+}
+
+/** แต่ละฉากมี page ของตัวเองและรันพร้อมกัน ฉากที่ล้มกลางทาง = FAIL */
+async function runScenes(browser, scenes) {
   await Promise.all(scenes.map(([name, run, arg]) => run(browser, '[' + name + '] ', arg).then(
     () => check('[' + name + '] scene finished', true),
     e => check('[' + name + '] scene finished', false, String(e && e.stack || e).split('\n').slice(0, 3).join(' | ')))));
 }
 
-const PHASES = { visual: visual, fight: fight };
+const PHASES = { visual: visual, fight: fight, music: music };
 
 (async () => {
   if (!PHASES[phase]) {

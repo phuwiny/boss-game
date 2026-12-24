@@ -209,6 +209,7 @@
     menuArt: 'assets/2026-11-15_haunted-menu.webp',
     hp: 5, shoot: true, fixedCoins: true, checkpointReturn: true, motion: 'v2',
     boss: true, bossKind: 'king', bossCoins: 5,
+    song: 'hauntedExplore', bossSong: 'hauntedBoss', // เพลงสังเคราะห์จาก js/songs.js: สำรวจ / สู้บอส
     recordVer: { normal: 'v3', timed: 'v2' }, // ด่านและเป้าหมายเปลี่ยน สถิติจึงเริ่มนับใหม่
     dark: { alpha: 0.95, radius: 3.2 * 32 }
   });

@@ -639,6 +639,17 @@
     resetBossFight();
     // บล็อกที่จะทึบแต่ทับผู้เล่น/ศัตรูอยู่ ค้างโปร่งไว้ก่อน (ใช้ชุดตัวเดียวกับตอนสลับสวิตช์)
     Switches.setState(g.lv, r.sw || 'purple', switchBodies());
+    syncStageMusic();
+  }
+
+  /**
+   * จุดเดียวที่เลือกเพลงของสเตจจากสถานะเกม: บอสตื่นและยังไม่แพ้ = bossSong นอกนั้น = song
+   * สเตจที่ไม่มี song ใช้ไฟล์เพลง (music) ตามเดิม
+   */
+  function syncStageMusic() {
+    const st = g.stage, b = g.boss;
+    if (!st.song) { Sound.startMusic(st.music); return; }
+    Sound.startMusic(st.music, st.bossSong && b && b.state !== 'sleep' && !b.dead ? st.bossSong : st.song);
   }
 
   /** ล้างของที่บอสปล่อยไว้: ลูกไฟ คลื่น และฟักทองที่ราชาฟักทองเรียก */
@@ -882,6 +893,7 @@
         Sound.sfx.roar();
         g.shake = Math.max(g.shake, 8);
         toast('ราชาฟักทองตื่นแล้ว! สลับสวิตช์เพื่อทำลายโล่');
+        syncStageMusic();
         break;
       case 'wind':
         if (ev.act === 'windCall') Sound.sfx.kingLaugh();
@@ -929,6 +941,7 @@
         g.bossDefeated = true;
         clearBossThreats();
         toast('ปราบราชาฟักทองได้แล้ว!');
+        syncStageMusic();
         break;
     }
   }
@@ -1315,8 +1328,10 @@
     Input.reset();
     pendingJump = false;
     acc = 0;
-    Sound.stopMusic(); // เริ่มเกมใหม่ให้เพลงเริ่มจากต้น
-    Sound.startMusic(g.stage.music);
+    // เริ่มเกมใหม่ให้เพลงเริ่มจากต้น ถ้าเปลี่ยนเป็นเพลงสังเคราะห์คนละเพลงอยู่แล้วไม่ต้องหยุดก่อน
+    // (สลับต่อกันตรงจังหวะ โน้ตของเพลงเก่าที่จองไว้จึงไม่ดังทับ)
+    if (!g.stage.song || Sound.songId === g.stage.song) Sound.stopMusic();
+    syncStageMusic();
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   }
 
@@ -1336,7 +1351,7 @@
     Input.reset();
     pendingJump = false;
     lastTime = performance.now();
-    Sound.startMusic(g.stage.music);
+    syncStageMusic();
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   }
 
@@ -1493,7 +1508,8 @@
     let wantTempo = 1;
     if (state === 'playing' && !g.deathAnim && g.player.pw.star > 0) wantTempo = 1.3;
     else if (state === 'playing' && g.limit && g.limit - g.time < 10) wantTempo = 1.15;
-    else if (state === 'playing' && g.boss && g.boss.state !== 'sleep' && !g.boss.dead) wantTempo = 1.12;
+    // สเตจที่มีเพลงสู้บอสของตัวเอง (bossSong) ไม่เร่งจังหวะซ้ำ
+    else if (state === 'playing' && !g.stage.bossSong && g.boss && g.boss.state !== 'sleep' && !g.boss.dead) wantTempo = 1.12;
     if (wantTempo !== tempo) { tempo = wantTempo; Sound.setTempo(tempo); }
 
     updateEffects(dt);

@@ -297,10 +297,14 @@
     scheduleMusic();
   }
 
-  /** หยุดเพลง: keepPos = true คือพักไว้ (ใช้ตอนหยุดเกมชั่วคราว) ไม่งั้นเริ่มจากต้นเพลงในรอบหน้า */
+  /**
+   * หยุดเพลง: keepPos = true คือพักไว้ (ใช้ตอนหยุดเกมชั่วคราว)
+   * ไม่งั้นไฟล์เพลงและเพลงสังเคราะห์ของสเตจเริ่มจากต้นในรอบหน้า ส่วนเพลงเมนูเล่นต่อจากเดิมเสมอ
+   */
   function stopMusic(keepPos) {
     if (musicTimer) clearInterval(musicTimer);
     musicTimer = null;
+    if (!keepPos && songId !== 'menu') stepIdx = 0;
     if (trackEl) {
       trackEl.pause();
       if (!keepPos) trackEl.currentTime = 0;

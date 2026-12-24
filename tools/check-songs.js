@@ -308,4 +308,32 @@ t('ชื่อเพลงที่ไม่มีจริงไม่ทำ�
   Sound.stopMusic();
 });
 
+t('stopMusic() ให้เพลงของสเตจเริ่มจากต้น ส่วนพักไว้และเพลงเมนูเล่นต่อจากเดิม', function () {
+  const bs = 60 / 150 / 2;
+  /** โน้ตชุดแรกที่ถูกสั่งต้องเป็น step i ของเพลงบอส */
+  const firstIs = function (got, i) {
+    const want = CQ.songStep(SONGS.hauntedBoss, i).map(function (e) { return freq(e.midi); });
+    assert.deepStrictEqual(got.notes.filter(function (g) { return Math.abs(g.t - got.t0) < 1e-9; }).map(function (g) { return g.freq; }), plain(want), 'step ' + i);
+  };
+  const booked = function (got) { return Math.round((Math.max.apply(null, got.notes.map(function (g) { return g.t; })) - got.t0) / bs) + 1; };
+  Sound.stopMusic();
+  const a = play('hauntedBoss', 1);
+  firstIs(a, 0);
+  Sound.stopMusic(true);
+  const b = play('hauntedBoss', 1);
+  firstIs(b, booked(a)); // พักแล้วเล่นต่อ
+  Sound.stopMusic();
+  firstIs(play('hauntedBoss', 1), 0);
+  Sound.stopMusic(true);
+  Sound.stopMusic(); // พักอยู่แล้วหยุดจริง (เช่นเริ่มเกมใหม่จากเมนูหยุดเกม)
+  firstIs(play('hauntedBoss', 1), 0);
+  Sound.stopMusic();
+
+  const first = play(undefined, 2); // เปลี่ยนเพลง เมนูจึงเริ่มที่ step 0
+  const next = expectMenu(first, 0, 1);
+  Sound.stopMusic();
+  expectMenu(play(undefined, 2), next, 1);
+  Sound.stopMusic();
+});
+
 console.log('\nผ่านทั้งหมด ' + n + ' ข้อ');
