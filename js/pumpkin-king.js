@@ -18,7 +18,7 @@
     HALF: 23,              // ถึงค่านี้แล้วโกรธ และโล่กลับทันที
     SPEED: 34,             // ความเร็วเดิน
     RANGE: 6,              // เดินไป-กลับได้กี่ช่อง (ไปทางซ้ายจากจุดเริ่ม)
-    WAKE: 12 * T,          // ผู้เล่นเข้าใกล้ในระยะนี้ บอสจะตื่น
+    WAKE: 5 * T,           // ผู้เล่นเข้าใกล้ในระยะนี้ บอสจะตื่น (เห็นตัวในจอแล้ว แม้มือถือแนวตั้ง)
     OPEN: 6,               // เวลาที่โล่แตก (วินาที) รวมช่วงมึน
     STUN: 1.5,             // มึนหลังโล่แตก
     WIND_FIRE: 0.7,        // เวลาเตือนก่อนแต่ละท่า
@@ -37,14 +37,16 @@
     BLOCK: 0.14,           // โล่โดนยิง
     BREAK: 0.35,           // เศษโล่หลังแตก
     SPREAD: [-0.42, -0.16, 0.1],
-    HOP_V: 560,            // ความเร็วกระโดดตอนทุบพื้น
+    HOP_H: 46,             // ทุบพื้น: กระโดดสูง (px) หัวไม่มุดใต้แผนที่ย่อบนจอเตี้ย
+    HOP_T: 0.59,           // ทุบพื้น: เวลาที่ลอย (วินาที)
     WAVE_SPEED: 230,
     WAVE_W: 26,
     WAVE_H: 22,
-    WAVE_RANGE: 9 * T,
+    WAVE_RANGE: 13 * T,    // จากซ้ายสุดของเขต: กวาดพื้นใต้แท่นส้ม ไม่ถึงแท่นม่วง และจบก่อนลูกไฟถัดไป
     MINIONS: 2             // ฟักทองที่เรียกมาพร้อมกันได้ไม่เกินนี้
   };
 
+  const HOP_G = 8 * KING.HOP_H / (KING.HOP_T * KING.HOP_T); // แรงโน้มถ่วงของบอสเอง ให้ขึ้นถึง HOP_H และลงใน HOP_T
   const SIDE_GAP = 4 * T;  // ที่ว่างด้านหลังบอส ไม่ให้ผู้เล่นถูกตรึงติดผนังขวา
   const WINDS = { windFire: KING.WIND_FIRE, windSlam: KING.WIND_SLAM, windCall: KING.WIND_CALL };
 
@@ -140,13 +142,13 @@
     k.act = 'air';
     k.actT = 0;
     k.noWave = false;
-    k.vy = -KING.HOP_V;
-    k.vx = (to - k.x) / (2 * KING.HOP_V / P.GRAVITY);
+    k.vy = -4 * KING.HOP_H / KING.HOP_T;
+    k.vx = (to - k.x) / KING.HOP_T;
   }
 
   /** ลอยกลางอากาศ คืน true เมื่อลงถึงพื้น */
   function fall(k, dt) {
-    k.vy = Math.min(k.vy + P.GRAVITY * dt, P.MAX_FALL);
+    k.vy = Math.min(k.vy + HOP_G * dt, P.MAX_FALL);
     k.x = Math.max(k.minX, Math.min(k.maxX, k.x + k.vx * dt));
     k.y += k.vy * dt;
     if (k.y < k.floorY) return false;

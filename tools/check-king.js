@@ -13,7 +13,7 @@ const ROOT = path.resolve(__dirname, '..');
 const sandbox = { console: console };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
-['js/level.js', 'js/world.js', 'js/switches.js', 'js/boss.js', 'js/pumpkin-king.js'].forEach(function (f) {
+['js/level.js', 'js/world.js', 'js/switches.js', 'js/boss.js', 'js/stage-haunted.js', 'js/pumpkin-king.js'].forEach(function (f) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), sandbox, { filename: f });
 });
 const CQ = sandbox.CQ;
@@ -45,11 +45,11 @@ function level() {
 
 function player(x) { return { x: x, y: FLOOR - 28, w: 20, h: 28, dead: false }; }
 
-/** ชุดเริ่มต้น: บอส + ctx โดยผู้เล่นอยู่ซ้ายของบอส */
+/** ชุดเริ่มต้น: บอส + ctx โดยผู้เล่นอยู่ซ้ายของบอสในระยะที่บอสตื่น */
 function setup(px) {
   const lv = level();
   const k = PK.makeKing(lv);
-  const ctx = { lv: lv, p: player(px === undefined ? k.x - 200 : px), fires: [], waves: [], minions: 0 };
+  const ctx = { lv: lv, p: player(px === undefined ? k.x - 100 : px), fires: [], waves: [], minions: 0 };
   return { lv: lv, k: k, ctx: ctx, ev: [] };
 }
 /** บอสตื่นแล้ว และล้างเหตุการณ์ */
@@ -90,12 +90,12 @@ t('สร้างบอส', function () {
   assert.ok(s.lv.w * T - (k.maxX + 88) >= 4 * T);
 });
 
-t('ตื่นด้วยระยะ', function () {
+t('ตื่นด้วยระยะ 5 ช่อง', function () {
   ['purple', 'orange'].forEach(function (sw) {
     const s = setup();
     s.lv.sw = sw;
     const cx = s.k.x + s.k.w / 2;
-    s.ctx.p.x = cx - K.WAKE - 1 - s.ctx.p.w / 2;
+    s.ctx.p.x = cx - 5 * T - 1 - s.ctx.p.w / 2;
     step(s);
     assert.strictEqual(s.k.state, 'sleep');
     assert.strictEqual(s.ev.length, 0);
@@ -243,7 +243,7 @@ t('ตายกลางอากาศแล้วร่วงถึงพื�
   s.k.count = 2;
   s.k.rest = 0;
   until(s, 'wind', 1);
-  run(s, K.WIND_SLAM + 0.2);
+  run(s, K.WIND_SLAM + K.HOP_T / 2); // จุดสูงสุด
   assert.ok(s.k.y + s.k.h < FLOOR - 40);
   breakShield(s);
   s.k.hp = 1;
@@ -454,6 +454,29 @@ t('ทุบพื้น', function () {
   s.ctx.waves.forEach(function (w) { assert.strictEqual(w.y, FLOOR); assert.strictEqual(w.dist, 0); });
 });
 
+t('กระโดดสูงไม่เกิน 46 px แต่พ้นหัวผู้เล่น และลอย 0.57–0.60 วินาที', function () {
+  [false, true].forEach(function (dies) { // ตายกลางอากาศก็ร่วงด้วยแรงโน้มถ่วงเดียวกัน
+    const s = awake();
+    s.k.count = 2;
+    s.k.rest = 0;
+    until(s, 'wind', 1);
+    let top = 0, air = 0;
+    run(s, K.WIND_SLAM + 1, function () {
+      const lift = FLOOR - (s.k.y + s.k.h);
+      if (s.k.act === 'air') air += DT;
+      if (dies && lift > 0 && lift < top && !s.k.dead) { // เริ่มตกแล้ว
+        Object.assign(s.k, { shield: null, angered: true, hp: 1 });
+        PK.hitKing(s.k, s.lv, 5, s.ev);
+      }
+      top = Math.max(top, lift);
+    });
+    assert.strictEqual(s.k.dead, dies);
+    assert.ok(top <= 46, 'สูง ' + top);
+    assert.ok(top > s.ctx.p.h, 'ไม่พ้นหัวผู้เล่น สูง ' + top);
+    assert.ok(air >= 0.57 && air <= 0.6, 'ลอย ' + air);
+  });
+});
+
 t('โล่แตกกลางอากาศ', function () {
   const s = awake();
   s.k.count = 2;
@@ -486,7 +509,7 @@ t('คลื่น', function () {
   assert.strictEqual([box.x, box.y, box.w, box.h].join(), [640 - 13, FLOOR - 22, 26, 22].join());
   let steps = 0;
   while (PK.stepWave(w, lv, DT) !== 'gone') assert.ok(++steps < 1000);
-  assert.ok(Math.abs(w.dist - 9 * T) <= K.WAVE_SPEED * DT);
+  assert.ok(Math.abs(w.dist - 13 * T) <= K.WAVE_SPEED * DT);
 
   const w2 = { x: 640, y: FLOOR, dir: 1, dist: 0, t: 0 };
   lv.tiles[13 * lv.w + 23] = CQ.TILE.BRICK; // ผนังที่ x = 736
@@ -494,6 +517,36 @@ t('คลื่น', function () {
   while (PK.stepWave(w2, lv, DT) !== 'gone') assert.ok(++steps < 1000);
   assert.ok(w2.x + K.WAVE_W / 2 >= 736 && w2.x + K.WAVE_W / 2 < 736 + T);
   assert.ok(w2.dist < 2 * T + 30);
+});
+
+t('คลื่นในห้องจริง: กวาดใต้แท่นส้ม ไม่ถึงแท่นม่วง และจบก่อนลูกไฟถัดไปตอนโกรธ', function () {
+  const lv = CQ.parseLevel(CQ.STAGES.find(function (st) { return st.bossKind === 'king'; }).sections);
+  const room = lv.rooms[lv.rooms.length - 1];
+  /** ขอบซ้าย-ขวา (px) ของแท่นสีในห้องบอส */
+  function platform(tile) {
+    const xs = [];
+    lv.tiles.forEach(function (v, i) { if (v === tile && i % lv.w >= room.tx0) xs.push(i % lv.w); });
+    return { left: Math.min.apply(null, xs) * T, right: (Math.max.apply(null, xs) + 1) * T };
+  }
+  const orange = platform(CQ.TILE.ORANGE), purple = platform(CQ.TILE.PURPLE);
+  [0, 0.5, 1].forEach(function (from) { // กระโดดจากซ้ายสุด กลาง และขวาสุดของเขต
+    const k = PK.makeKing(lv), ctx = { lv: lv, p: player(orange.left), fires: [], waves: [], minions: K.MINIONS };
+    const s = { lv: lv, k: k, ctx: ctx, ev: [] };
+    PK.hitKing(k, lv, 1, s.ev); // ปลุก
+    // โกรธและฟักทองครบ: หลังทุบพื้นเป็นไฟผี ซึ่งเป็นท่าถัดไปที่มาเร็วที่สุด
+    Object.assign(k, { x: k.minX + from * (k.maxX - k.minX), angered: true, hp: K.HALF, count: 1, rest: 0 });
+    until(s, 'slam', 2);
+    let reach = Infinity;
+    for (let first = true; ctx.waves.length; first = false) { // ลำดับเดียวกับ js/main.js: เดินบอสก่อนคลื่น
+      if (!first) step(s);
+      ctx.waves = ctx.waves.filter(function (w) { return PK.stepWave(w, lv, DT) !== 'gone'; });
+      ctx.waves.forEach(function (w) { if (w.dir < 0) reach = Math.min(reach, PK.waveBox(w).x); });
+    }
+    assert.ok(reach <= orange.left, 'คลื่นหยุดก่อนพ้นแท่นส้ม ' + (reach - orange.left) + ' px');
+    assert.ok(reach > purple.right, 'คลื่นถึงแท่นม่วง');
+    assert.strictEqual(count(s.ev, 'fire'), 0, 'คลื่นยังอยู่ตอนลูกไฟถัดไปออก');
+    until(s, 'fire', 0.1); // คลื่นหมดแล้วลูกไฟจึงออก
+  });
 });
 
 t('กรอบยิงและกรอบชน', function () {

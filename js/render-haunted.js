@@ -1363,8 +1363,8 @@
   // ขอบเผื่อรอบแผนที่แสงคงที่: clampCam ให้กล้องขึ้นเหนือด่านได้ 3 ช่อง + จอสั่นได้ถึง ~10 หน่วย
   // (ส่วนที่ยังเลยขอบเผื่อไปอีก drawDarkness เติมสีมืดให้เอง)
   const DARK_PAD = 4 * T;
-  const DARK_LIGHT = { fire: 3.8 * T, ball: 1.5 * T, sw: 1.2 * T, coin: 1.1 * T, decor: 1.4 * T, king: 3.8 * T, wave: 1.5 * T };
-  // ความแรงของแสงที่ขยับได้: เหรียญเรืองพอให้เห็นในความมืดจัด / ฟักทองยิงไฟเป็นแหล่งแสง (ตอนเตือนสว่างเต็ม)
+  const DARK_LIGHT = { fire: 3.8 * T, minion: 2 * T, ball: 1.5 * T, sw: 1.2 * T, coin: 1.1 * T, decor: 1.4 * T, king: 3.8 * T, wave: 1.5 * T };
+  // ความแรงของแสงที่ขยับได้: เหรียญเรืองพอให้เห็นในความมืดจัด / ฟักทองยิงไฟ (ตอนเตือนสว่างเต็ม) และฟักทองที่บอสเรียกเป็นแหล่งแสง
   const DARK_COIN_A = 0.7, DARK_FIRE_A = 0.9;
   // บล็อกสวิตช์เจาะความมืดเป็นสี่เหลี่ยมพอดีช่อง ขอบ/เส้นประจึงยังคมแม้อยู่นอกวงแสง (บล็อกโปร่งจางกว่าจึงเจาะมากกว่า)
   // ความมืดจัด (alpha 0.95) ต้องเจาะเกินครึ่งให้ลายขอบเหลือ >= 0.6 เท่าของตอนไม่มืด
@@ -1507,16 +1507,16 @@
       }
     }
 
-    // 3) แสงที่เปลี่ยนได้: เหรียญที่ยังไม่เก็บ (เรืองจาง ๆ) ฟักทองยิงไฟ (สว่างขึ้นตอน windT) ลูกไฟ ผู้เล่น
+    // 3) แสงที่เปลี่ยนได้: เหรียญที่ยังไม่เก็บ (เรืองจาง ๆ) ฟักทองยิงไฟ (สว่างขึ้นตอน windT) ฟักทองที่บอสเรียก ลูกไฟ ผู้เล่น
     for (let i = 0; i < g.coins.length; i++) {
       const co = g.coins[i];
       if (!co.taken && !co.hidden) light(co.x, co.y, DARK_LIGHT.coin, DARK_COIN_A);
     }
     for (let i = 0; i < g.enemies.length; i++) {
       const e = g.enemies[i];
-      if (e.kind !== 'pfire' || (e.dead && e.deadT > 0.6)) continue;
+      if ((e.kind !== 'pfire' && !e.summoned) || (e.dead && e.deadT > 0.6)) continue;
       const wind = e.windT > 0 && !e.dead;
-      light(e.x + e.w / 2, e.y + e.h / 2, DARK_LIGHT.fire * (wind ? 1.2 : 1), wind ? 1 : DARK_FIRE_A, 'pool');
+      light(e.x + e.w / 2, e.y + e.h / 2, e.summoned ? DARK_LIGHT.minion : DARK_LIGHT.fire * (wind ? 1.2 : 1), wind ? 1 : DARK_FIRE_A, 'pool');
     }
     if (g.fires) {
       for (let i = 0; i < g.fires.length; i++) light(g.fires[i].x, g.fires[i].y, DARK_LIGHT.ball, 0.9);
