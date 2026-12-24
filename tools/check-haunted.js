@@ -492,6 +492,7 @@ t('fixedCoins กฎ 5: ตรวจทีละห้องจากเช็�
 const haunted = CL.CQ.STAGES.find(s => s.id === 'haunted');
 const hauntedLevel = () => CL.CQ.parseLevel(haunted.sections, { staticPlatforms: true });
 const ROOM7 = 248;
+const GALLERY_END = 35; // คอลัมน์ในห้อง 6 ที่ปลายระเบียง (หลังประตูส้ม) เริ่ม
 
 t('สเตจ 4: 288 ช่อง 7 ห้อง เหรียญ 40 ไอเทมเดิม และบอสในห้อง 7', function () {
   const lv = hauntedLevel();
@@ -532,20 +533,34 @@ t('สเตจ 4: ห้อง 1–6 ตรงกับ commit 9fe65bb', functi
   assert.strictEqual(before.length, 6);
   same(haunted.sections.slice(0, 6), JSON.parse(JSON.stringify(before)));
 });
-t('สเตจ 4 ห้อง 7: Bobo ขึ้นแท่นทั้งสองได้จากเช็กพอยต์ทั้งสองสี', function () {
+// จุดแถว 9 เหนือกลางแท่น: กระโดดจากพื้นไม่ถึง ต้องขึ้นแท่นก่อน (แถว 10 กระโดดจากพื้นทะลุตำแหน่งแท่นถึง จึงจับไม่ได้ว่าแท่นหาย)
+function boboPlatforms(removePlatforms) {
   const lv = hauntedLevel(), room = lv.rooms[6];
+  if (removePlatforms) {
+    [[6, CL.CQ.TILE.PURPLE], [14, CL.CQ.TILE.ORANGE]].forEach(function (p) {
+      for (let tx = ROOM7 + p[0]; tx < ROOM7 + p[0] + 3; tx++) {
+        assert.strictEqual(lv.tiles[11 * lv.w + tx], p[1], 'ต้องมีแท่นที่คอลัมน์ ' + tx);
+        lv.tiles[11 * lv.w + tx] = CL.CQ.TILE.EMPTY;
+      }
+    });
+  }
   const cp = lv.checkpoints.find(c => c.tx >= room.tx0 && c.tx <= room.tx1);
-  const tg = [{ tx: ROOM7 + 7, ty: 10 }, { tx: ROOM7 + 15, ty: 10 }];
-  ['purple', 'orange'].forEach(function (sw) {
-    const got = reach(CL.CQ, lv, clBobo, tg, { start: cp, sw: sw, bounds: room }).got;
-    assert.strictEqual(got.size, 2, sw + ': ได้ ' + got.size);
+  const tg = [{ tx: ROOM7 + 7, ty: 9 }, { tx: ROOM7 + 15, ty: 9 }];
+  return ['purple', 'orange'].map(function (sw) {
+    return reach(CL.CQ, lv, clBobo, tg, { start: cp, sw: sw, bounds: room }).got.size;
   });
+}
+t('สเตจ 4 ห้อง 7: Bobo ขึ้นแท่นทั้งสองได้จากเช็กพอยต์ทั้งสองสี', function () {
+  same(boboPlatforms(false), [2, 2]);
+});
+t('สเตจ 4 ห้อง 7: ถ้าไม่มีแท่น Bobo ไปไม่ถึงทั้งสองจุด (เทสต์จับแท่นหายได้จริง)', function () {
+  same(boboPlatforms(true), [0, 0]);
 });
 // ทางลัดย้อนกลับ: Mew จากเช็กพอยต์ห้อง 7 ไปเก็บ 2 เหรียญปลายระเบียงห้อง 6
 // เริ่มสีม่วงอย่างเดียวพอ เพราะสลับสวิตช์ในห้องได้ BFS จึงครอบคลุมสีส้มด้วย (จำลอง Mew รอบละราว 1 นาที)
 function mewBackdoor(removeWall) {
   const lv = hauntedLevel(), room7 = lv.rooms[6];
-  const tg = lv.coins.filter(c => c.tx >= 204 + 35 && c.tx <= lv.rooms[5].tx1 && c.ty < 5).map(c => ({ tx: c.tx, ty: c.ty }));
+  const tg = lv.coins.filter(c => c.tx >= lv.rooms[5].tx0 + GALLERY_END && c.tx <= lv.rooms[5].tx1 && c.ty < 5).map(c => ({ tx: c.tx, ty: c.ty }));
   assert.strictEqual(tg.length, 2);
   if (removeWall) {
     for (let ty = 2; ty <= 9; ty++) {
