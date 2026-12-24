@@ -113,22 +113,50 @@ const PLAN = {
   hauntedBoss: ('Dm Dm Eb A7 Dm Bb Gm A7  Dm Dm Eb A7 Dm Bb A7 Dm ' +
                 'Bb C Dm Dm Gm Eb A7 A7  Dm Dm Eb A7 Bb Gm Eb A7').split(/\s+/)
 };
-// คู่ครึ่งเสียงที่ตั้งใจให้ชน รูปแบบ '<เพลง>:<step>' (ตอนนี้ไม่มี)
-const DELIBERATE = [];
+// คู่ครึ่งเสียงที่ตั้งใจให้ชน: '<เพลง>:<step>' → เหตุผล (ตอนนี้ไม่มี)
+const DELIBERATE = {};
 
-/** โน้ตที่ยังดังอยู่ที่ step i (วนรอบเพลง) โดยตัดหางโน้ตที่เบากว่า floor เท่าของความดังเริ่มต้น */
-function sounding(song, i, floor) {
+/** โน้ตที่ยังดังอยู่ที่ step i (วนรอบเพลง) พร้อม vol ณ ตอนนั้นตาม envelope ของ toneAt */
+function sounding(song, i) {
   const out = [];
   song.voices.forEach(function (v, vi) {
     for (let back = 0; back < v.len; back++) {
       const m = v.notes[(i - back + song.steps) % song.steps];
-      // vol ณ ตอนนี้ตาม envelope ของ toneAt: ลดแบบ exponential จาก v.vol ถึง 0.0001 ตลอดความยาวโน้ต
-      const decay = Math.pow(0.0001 / v.vol, back / v.len);
-      if (m && decay >= floor) out.push({ v: vi, midi: m, vol: v.vol * decay });
+      // toneAt ลดเสียงแบบ exponential จาก v.vol ถึง 0.0001 ตลอดความยาวโน้ต
+      if (m) out.push({ v: vi, midi: m, back: back, vol: v.vol * Math.pow(0.0001 / v.vol, back / v.len) });
     }
   });
   return out;
 }
+
+const CLASH_DB = 20; // โน้ตที่เบากว่าอีกตัวเกินนี้ถือว่าถูกกลบ
+/** คู่โน้ตต่างแนวที่ห่างกันครึ่งเสียง (ไม่สนคู่แปด) และดังใกล้เคียงกันพอให้ได้ยินว่าชน ณ step เดียวกัน */
+function findClashes(song) {
+  const out = [];
+  for (let i = 0; i < song.steps; i++) {
+    const s = sounding(song, i);
+    s.forEach(function (a, x) {
+      s.slice(x + 1).forEach(function (b) {
+        const d = Math.abs(a.midi - b.midi) % 12;
+        const db = 20 * Math.abs(Math.log10(a.vol / b.vol));
+        if (a.v !== b.v && (d === 1 || d === 11) && db <= CLASH_DB) {
+          out.push({ step: i, held: a.back + b.back > 0, info: 'step ' + i + ' (' + a.midi + ',' + b.midi + ') ต่างกัน ' + db.toFixed(1) + ' dB' });
+        }
+      });
+    });
+  }
+  return out;
+}
+
+t('ตัวตรวจครึ่งเสียงจับโน้ตที่ชนกับหางเสียงของโน้ตก่อนหน้าได้', function () {
+  // จงใจใส่เสียงสะท้อนสูงกว่าเบสครึ่งเสียง ช้ากว่าเบส 1 step ทุกห้อง
+  const song = plain(SONGS.hauntedExplore);
+  const bass = song.voices[1].notes, ghost = song.voices[4];
+  ghost.notes = bass.map(function (m, i) { const b = i % 8 === 1 ? bass[i - 1] : 0; return b && b + 37; });
+  const hit = findClashes(song).filter(function (c) { return c.held; }).map(function (c) { return c.step; });
+  for (let i = 1; i < song.steps; i += 8) assert.ok(hit.indexOf(i) >= 0, 'จับไม่ได้ที่ step ' + i);
+  return song.steps / 8 + ' ห้อง';
+});
 
 Object.keys(PLAN).forEach(function (id) {
   const song = SONGS[id], plan = PLAN[id];
@@ -151,10 +179,12 @@ Object.keys(PLAN).forEach(function (id) {
     return song.steps / 8 + ' ห้อง ' + song.voices.length + ' แนว เงียบนานสุด ' + worst + ' step';
   });
 
-  t(id + ': vol รวมที่ดังพร้อมกันไม่เกิน 0.6', function () {
+  // ผลรวม vol ของทุกโน้ตที่ยังดังอยู่ ณ ต้น step โดยหางโน้ตนับตามที่ลดลงแล้ว เพราะ envelope ลดลงตลอดความยาวโน้ต
+  // จุดที่ดังที่สุดจึงอยู่ต้น step เสมอ คุมไว้ที่ 0.6 ให้เหลือที่ว่างกับเสียงเอฟเฟกต์และไม่ให้เสียงแตก
+  t(id + ': vol รวม (คิดการลดเสียง) ไม่เกิน 0.6', function () {
     let worst = 0;
     for (let i = 0; i < song.steps; i++) {
-      worst = Math.max(worst, sounding(song, i, 0).reduce(function (s, e) { return s + e.vol; }, 0));
+      worst = Math.max(worst, sounding(song, i).reduce(function (s, e) { return s + e.vol; }, 0));
     }
     assert.ok(worst <= 0.6 + 1e-9, 'vol รวม ' + worst);
     return 'สูงสุด ' + worst.toFixed(3);
@@ -189,20 +219,10 @@ Object.keys(PLAN).forEach(function (id) {
     return 'V→i ในเพลง ' + inner + ' ครั้ง + รอยต่อ';
   });
 
-  t(id + ': ไม่มีสองแนวชนกันครึ่งเสียง', function () {
-    const clashes = [];
-    for (let i = 0; i < song.steps; i++) {
-      // หางโน้ตที่เบาลงเกิน 20 dB ถูกโน้ตใหม่กลบ จึงไม่นับ
-      const s = sounding(song, i, 0.1);
-      s.forEach(function (a, x) {
-        s.slice(x + 1).forEach(function (b) {
-          const d = Math.abs(a.midi - b.midi) % 12;
-          if (a.v !== b.v && (d === 1 || d === 11) && DELIBERATE.indexOf(id + ':' + i) < 0) clashes.push('step ' + i + ' (' + a.midi + ',' + b.midi + ')');
-        });
-      });
-    }
-    assert.strictEqual(clashes.length, 0, clashes.join(' '));
-    return 'ยกเว้นที่ตั้งใจ ' + DELIBERATE.length + ' จุด';
+  t(id + ': ไม่มีสองแนวชนกันครึ่งเสียง รวมหางเสียงที่ดังในช่วง ' + CLASH_DB + ' dB ของกัน', function () {
+    const clashes = findClashes(song).filter(function (c) { return !DELIBERATE[id + ':' + c.step]; });
+    assert.strictEqual(clashes.length, 0, clashes.map(function (c) { return c.info; }).join(' · '));
+    return 'ยกเว้นที่ตั้งใจ ' + Object.keys(DELIBERATE).length + ' จุด';
   });
 });
 
@@ -269,6 +289,22 @@ t('เปลี่ยนเพลงแล้วเริ่มที่ step 0 
   Sound.stopMusic(true);
   expectMenu(play(undefined, 2), 0, 1);
   assert.strictEqual(Sound.songId, 'menu');
+  Sound.stopMusic();
+});
+
+t('ชื่อเพลงที่ไม่มีจริงไม่ทำให้เกมล้ม และไม่กระทบเพลงที่เล่นหรือพักอยู่', function () {
+  const bad = ['nope', 'toString'];
+  bad.forEach(function (id) { Sound.startMusic(undefined, id); });
+  assert.strictEqual(timers.filter(Boolean).length, 0, 'ตอนหยุดอยู่ต้องไม่เริ่มเล่น');
+  assert.strictEqual(Sound.songId, 'menu');
+  Sound.startMusic(undefined, 'hauntedBoss'); // ให้เพลงเมนูครั้งถัดไปเริ่มที่ step 0
+  Sound.stopMusic(true);
+  const got = play(undefined, 1);
+  bad.forEach(function (id) { Sound.startMusic(undefined, id); });
+  assert.strictEqual(Sound.songId, 'menu');
+  log = [];
+  got.notes = got.notes.concat(run(2));
+  expectMenu(got, 0, 1);
   Sound.stopMusic();
 });
 

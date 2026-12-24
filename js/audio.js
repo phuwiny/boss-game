@@ -280,11 +280,12 @@
   /**
    * เริ่มเพลง: ระบุ src = เล่นไฟล์เพลง (ต่อจากตำแหน่งเดิมถ้าเพิ่งหยุดชั่วคราว)
    * ไม่ระบุ = เพลงสังเคราะห์ id จาก CQ.SONGS (ค่าเริ่มต้น 'menu') เพลงเดิมเล่นต่อจากเดิม เปลี่ยนเพลงเริ่มจากต้น
+   * id ที่ไม่มีจริงจะถูกเมิน เพลงที่เล่นหรือพักอยู่ไม่เปลี่ยน
    */
   function startMusic(src, id) {
     if (src) { startTrack(src); return; }
-    if (!ac) return;
     id = id || 'menu';
+    if (!ac || !Object.prototype.hasOwnProperty.call(CQ.SONGS, id)) return;
     if (id !== songId) {
       songId = id;
       stepIdx = 0;
