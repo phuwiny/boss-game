@@ -361,6 +361,79 @@ t('ท่าพ่น: โล่แตกหรือแพ้แล้ว spitT
   assert.strictEqual(d.k.spitT, 0);
 });
 
+const TIMERS = ['spitT', 'landT', 'winceT', 'blockT', 'breakT'];
+
+t('เวลาแสดงภาพ: เริ่มที่ 0 และหมดเองแม้ตายไปแล้ว', function () {
+  const k = setup().k;
+  TIMERS.forEach(function (f) { assert.strictEqual(k[f], 0, f); });
+  assert.strictEqual(k.breakColor, null);
+  [false, true].forEach(function (dead) {
+    const s = awake();
+    TIMERS.forEach(function (f) { s.k[f] = 0.2; });
+    if (dead) { s.k.dead = true; s.k.shield = null; }
+    run(s, 0.1);
+    TIMERS.forEach(function (f) { assert.ok(Math.abs(s.k[f] - 0.1) < 1e-6, f); });
+    run(s, 0.2);
+    TIMERS.forEach(function (f) { assert.strictEqual(s.k[f], 0, f); });
+  });
+});
+
+t('เวลาแสดงภาพ: ตั้งเฉพาะตอนเกิดเหตุการณ์', function () {
+  const s = awake();
+  run(s, 1);
+  ['landT', 'winceT', 'blockT', 'breakT'].forEach(function (f) { assert.strictEqual(s.k[f], 0, f); });
+  // ยิงโดนโล่
+  PK.hitKing(s.k, s.lv, 1, s.ev);
+  assert.strictEqual(s.k.blockT, K.BLOCK);
+  assert.strictEqual(s.k.winceT, 0);
+  // โล่แตก: จำสีเดิมไว้
+  const color = s.k.shield;
+  breakShield(s);
+  assert.strictEqual(s.k.breakT, K.BREAK);
+  assert.strictEqual(s.k.breakColor, color);
+  assert.strictEqual(s.k.blockT, 0);
+  // โดนยิงจริง: สะดุ้งแล้วเว้นช่วงก่อนสะดุ้งครั้งถัดไป
+  PK.hitKing(s.k, s.lv, 1, s.ev);
+  assert.strictEqual(s.k.winceT, K.WINCE + K.WINCE_GAP);
+  run(s, K.WINCE + 0.1);
+  const left = s.k.winceT;
+  PK.hitKing(s.k, s.lv, 1, s.ev);
+  assert.strictEqual(s.k.winceT, left);
+  run(s, K.WINCE_GAP);
+  PK.hitKing(s.k, s.lv, 1, s.ev);
+  assert.strictEqual(s.k.winceT, K.WINCE + K.WINCE_GAP);
+  // ลงพื้นจากการทุบ
+  const a = awake();
+  a.k.count = 2;
+  a.k.rest = 0;
+  until(a, 'slam', 3);
+  assert.strictEqual(a.k.landT, K.LAND);
+});
+
+t('เวลาแสดงภาพไม่มีผลต่อกติกา', function () {
+  /** สู้ 60 วินาทีด้วย seed เดียวกัน mess = เขียนทับตัวจับเวลาทุกสเต็ป */
+  function play(mess) {
+    seed = 777;
+    const s = setup(), log = [];
+    run(s, 60, function (i) {
+      if (i % 240 === 0) s.lv.sw = other(s.lv.sw);
+      if (i % 40 === 0) PK.hitKing(s.k, s.lv, 1, s.ev);
+      s.ev.forEach(function (e) { log.push(i + ' ' + JSON.stringify(e)); });
+      s.ev.length = 0;
+      const k = s.k;
+      if (i % 30 === 0) log.push([k.x, k.y, k.hp, k.act, k.actT, k.rest, k.openT, k.stunT, k.shield, k.deadT].join());
+      if (mess) { TIMERS.forEach(function (f, j) { k[f] = (i * 7 + j * 3) % 11 / 10; }); k.breakColor = 'x'; }
+    });
+    log.push(s.k.dead, s.ctx.fires.length, s.ctx.waves.length);
+    return log;
+  }
+  const plain = play(false);
+  ['angry', 'slam', 'summon', 'block', 'shieldBreak', 'down'].forEach(function (type) {
+    assert.ok(plain.some(function (l) { return String(l).indexOf('"' + type + '"') >= 0; }), 'ต้องเกิด ' + type);
+  });
+  assert.deepStrictEqual(play(true), plain);
+});
+
 t('พักสั้นลงตอนโกรธ', function () {
   const s = enrage();
   until(s, 'fire', 5);

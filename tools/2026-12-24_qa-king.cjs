@@ -1,7 +1,10 @@
 /* QA บอสราชาฟักทอง (สเตจ 4) ในเบราว์เซอร์จริง (Playwright Chromium)
- *   node tools/2026-12-24_qa-king.cjs [phase]      phase: visual (ค่าเริ่มต้น) | fight | music
+ *   node tools/2026-12-24_qa-king.cjs [phase]      phase: visual (ค่าเริ่มต้น) | art | fight | music
  *   visual: วาง state บอส/โล่/คลื่นเอง แล้วตรวจภาพที่ 1366×768, 390×844, 844×390
  *           หลังวาง state แล้วไม่เดินเกมอีก ภาพจึงไม่โดน main.js แก้
+ *           ตรวจชุดเดียวกันสองรอบ: ชีตภาพจริง และภาพสำรอง (ปิดกั้นไฟล์บอสกับโล่)
+ *   art:    ไฟล์ชีตบอส/โล่ และช่องที่วาดจริงในแต่ละสถานะ (เทียบพิกเซลที่ drawKing/drawKingShield วาดกับทุกช่องในชีต)
+ *           ฐานตัว การกลับด้าน และการใช้ภาพสำรองแยกไฟล์ รวมทั้งไฟล์ที่มาหรือพังกลางไฟต์
  *   fight:  เล่นห้องบอสผ่าน main.js จริงด้วยคีย์บอร์ด/คลิกจริง (วาง state เฉพาะตอนจัดฉาก)
  *   music:  เพลงของสเตจ 4 ผ่าน main.js จริง ใช้ AudioContext จำลองที่เดินเวลาเอง จึงรู้ได้จากโน้ตที่ถูกสั่งจริง
  *           ว่าเล่นเพลงไหน ตำแหน่งไหน จังหวะเท่าไร (ไม่ได้ฟังเสียง)
@@ -25,6 +28,11 @@ const SIZES = [
   { w: 390, h: 844, touch: true },
   { w: 844, h: 390, touch: true }
 ];
+// ชีตบอสและโล่: key = ชื่อใน HAUNTED_ART ของ js/render-haunted.js
+const SHEETS = {
+  king: { file: 'assets/haunted/2026-12-24_pumpkin-king.png', w: 1024, h: 1024 },
+  kingShield: { file: 'assets/haunted/2026-12-24_pumpkin-king-shield.png', w: 1024, h: 512 }
+};
 
 let failed = 0, passed = 0;
 function check(name, ok, info) {
@@ -129,29 +137,52 @@ function playAct([count, minions, until]) {
   return { pose: null, why: 'no ' + until };
 }
 
-/** ท่าที่ต้องดูต่างกัน (โล่ปิดไว้ทุกท่า เทียบเฉพาะตัวบอส) */
+/** ท่าที่ต้องดูต่างกัน (โล่ปิดไว้ทุกท่า เทียบเฉพาะตัวบอส) ท่าเดียวกันที่มีหลายภาพต้องต่างกันด้วย */
 const OPEN = { shield: null, openT: 3 };
 const POSES = {
   sleep: { boss: { state: 'sleep' } },
   idle: { boss: OPEN },
+  inhale: { boss: Object.assign({ act: 'windFire', actT: 0.6, hp: 20, angered: true }, OPEN) }, // สีเดียวกับ call: ต้องแยกออกตั้งแต่ต้นท่า
   warn: { boss: Object.assign({ act: 'windFire', actT: 0.2 }, OPEN) },
   call: { boss: Object.assign({ act: 'windCall', actT: 0.2, hp: 20, angered: true }, OPEN) },
   spit: { boss: Object.assign({ act: 'idle', spitT: 0.2 }, OPEN) },
   crouch: { boss: Object.assign({ act: 'windSlam', actT: 0.2 }, OPEN) },
   air: { boss: Object.assign({ act: 'air', vy: -200 }, OPEN), lift: 60 },
+  slam: { boss: Object.assign({ landT: 0.2 }, OPEN) },
   stun: { boss: Object.assign({ stunT: 1 }, OPEN) },
-  hit: { boss: Object.assign({ flash: 0.1 }, OPEN) },
+  hit: { boss: Object.assign({ flash: 0.1, winceT: 0.7 }, OPEN) },
   angry: { boss: Object.assign({ hp: 20, angered: true }, OPEN) },
-  dead: { boss: Object.assign({ dead: true, deadT: 0.6, hp: 0 }, OPEN) }
+  shock: { boss: Object.assign({ dead: true, deadT: 0.29, hp: 0 }, OPEN) },
+  dead: { boss: Object.assign({ dead: true, deadT: 0.6, hp: 0 }, OPEN) },
+  shell: { boss: Object.assign({ dead: true, deadT: 1.1, hp: 0 }, OPEN) }
 };
 
-async function openGame(browser, size) {
+/** จดข้อผิดพลาดของหน้า ไม่นับการโหลดไฟล์ที่เทสต์ปิดกั้นเอง (blocked = key ใน SHEETS) */
+function watchErrors(page, blocked, warnings) {
+  const errors = [], own = (blocked || []).map(k => SHEETS[k].file);
+  page.on('pageerror', e => errors.push('pageerror: ' + e.message));
+  page.on('console', m => {
+    const url = m.location().url || '';
+    if (m.type() !== 'error' && !(warnings && m.type() === 'warning')) return;
+    if (!own.some(f => url.endsWith(f))) errors.push('console: ' + m.text() + ' ' + url);
+  });
+  return errors;
+}
+
+/** ให้ไฟล์ชีตที่ระบุโหลดไม่ได้ */
+async function blockSheets(context, keys) {
+  for (const k of keys || []) await context.route('**/' + SHEETS[k].file, r => r.abort());
+}
+
+/** รอไฟล์ภาพ: วนเช็กด้วย timer เพราะปกติ waitForFunction วนด้วย requestAnimationFrame ซึ่ง freezeClock หยุดไว้ (ภาพมาช้ากว่าเช็กครั้งแรกจะค้าง) */
+const loaded = (page, cond, arg) => page.waitForFunction(cond, arg, { polling: 50 });
+
+async function openGame(browser, size, blocked) {
   const context = await browser.newContext({ viewport: { width: size.w, height: size.h }, deviceScaleFactor: DPR, hasTouch: size.touch, isMobile: size.touch });
   await context.addInitScript(freezeClock);
+  await blockSheets(context, blocked);
   const page = await context.newPage();
-  const errors = [];
-  page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-  page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text() + ' ' + (m.location().url || '')); });
+  const errors = watchErrors(page, blocked);
   await page.goto('http://127.0.0.1:' + PORT + '/?seed=qa-king', { waitUntil: 'networkidle' });
   await page.evaluate(() => document.fonts.ready);
   await page.locator('.stage-haunted').click();
@@ -159,17 +190,18 @@ async function openGame(browser, size) {
   await page.locator('#btn-normal').click();
   await page.waitForFunction(() => CQ.debug.state === 'playing');
   await page.evaluate(() => window.__step(30));
-  await page.waitForFunction(() => Object.values(CQ.debug.renderer.hauntedImages || {}).every(i => !i || i.complete) && CQ.debug.renderer.itemAtlas.complete);
+  await loaded(page, () => Object.values(CQ.debug.renderer.hauntedImages || {}).every(i => !i || i.complete) && CQ.debug.renderer.itemAtlas.complete);
   await page.evaluate(() => window.__step(2));
   await page.addStyleTag({ content: '#toast { display: none !important; }' });
   return { context, page, errors };
 }
 
 /**
- * รูปทรงของโล่โดยไม่พึ่งสี (ต้องมี g.boss ที่มีโล่):
- * outline = พิกเซลทึบของโล่ที่วาดเดี่ยว ๆ (เส้นวง + ตรา), mark = ลายในตรา (ต่างจากสีพื้นของตราเอง)
+ * รูปทรงของโล่โดยไม่พึ่งสี จากโล่ที่วาดเดี่ยว ๆ (ต้องมี g.boss ที่มีโล่):
+ * outline = พิกเซลทึบ (เส้นวง + ตรา), mark = ลายในตราด้านขวาสุดของวง (ต่างจากสีพื้นของตราเอง)
+ * badge = [ระยะกึ่งกลางตราจากศูนย์กลางโล่, ขนาดตรา] หน่วยโลก ตราของภาพสำรองกับชีตอยู่คนละรัศมี
  */
-function shieldPattern(color) {
+function shieldPattern([color, badge]) {
   const r = window.CQ.debug.renderer, k = window.CQ.debug.game.boss, main = r.ctx;
   k.shield = color;
   const cv = document.createElement('canvas');
@@ -178,13 +210,12 @@ function shieldPattern(color) {
   const cx = r.cx, cy = r.cy;
   r.cx = k.x + k.w / 2 - 75; r.cy = k.y + k.h - 56 - 75;
   r.ctx.setTransform(r.S, 0, 0, r.S, -r.cx * r.S, -r.cy * r.S);
-  r.drawKingShield(k, 10);
+  r.drawKingShield(k, 0); // เวลา 0: ตราของภาพสำรองที่หมุนรอบวงอยู่ด้านขวาพอดี
   const d = r.ctx.getImageData(0, 0, cv.width, cv.height).data, outline = [];
-  r.ctx = main; r.cx = cx; r.cy = cy;
   for (let i = 3; i < d.length; i += 4) outline.push(d[i] > 180);
-  const sp = r.sprites['kshield_' + color], n = sp.width;
-  const x0 = Math.round(n * 0.2), side = n - 2 * x0; // เฉพาะกลางตรา ไม่เอาขอบ
-  const px = sp.getContext('2d').getImageData(x0, x0, side, side).data, count = {};
+  const side = Math.round(badge[1] * 0.6 * r.S); // เฉพาะกลางตรา ไม่เอาขอบ
+  const px = r.ctx.getImageData(Math.round((75 + badge[0]) * r.S - side / 2), Math.round(75 * r.S - side / 2), side, side).data, count = {};
+  r.ctx = main; r.cx = cx; r.cy = cy;
   let base = null;
   for (let i = 0; i < px.length; i += 4) {
     const key = px[i] + ',' + px[i + 1] + ',' + px[i + 2];
@@ -216,12 +247,15 @@ function hudIconIs(name) {
   return { ok: n > 0 && bad === 0, bad: bad, n: n };
 }
 
-async function visualAt(browser, size) {
-  const tag = size.w + 'x' + size.h;
-  const { context, page, errors } = await openGame(browser, size);
+async function visualAt(browser, size, mode) {
+  const sheets = mode === 'sheets', tag = size.w + 'x' + size.h + ' ' + mode;
+  const { context, page, errors } = await openGame(browser, size, sheets ? [] : Object.keys(SHEETS));
   try {
-    const shot = name => page.screenshot({ path: path.join(SHOTS, tag + '_' + name + '.png') });
+    const shot = name => page.screenshot({ path: path.join(SHOTS, tag.replace(' ', '_') + '_' + name + '.png') });
     const posed = spec => page.evaluate(pose, spec);
+
+    const using = await page.evaluate(keys => keys.map(k => !!CQ.debug.renderer.hauntedImage(k)), Object.keys(SHEETS));
+    check(tag + ' king and shield files are ' + (sheets ? 'loaded' : 'blocked'), using.every(u => u === sheets), using);
 
     // render ต้องทนได้เมื่อ g.waves ยังไม่มี (main.js ก่อน Task 4)
     check(tag + ' render without g.waves', await page.evaluate(() => {
@@ -274,7 +308,8 @@ async function visualAt(browser, size) {
     const cover = sh.purple && sh.orange && sh.null ? Math.min(diffFrac(sh.purple, sh.null), diffFrac(sh.orange, sh.null)) : 0;
     check(tag + ' both shields are visible', cover > 0.05, cover);
     await posed({ boss: { shield: 'purple' }, sw: 'orange' });
-    const pp = await page.evaluate(shieldPattern, 'purple'), po = await page.evaluate(shieldPattern, 'orange');
+    const badge = sheets ? [52, 17] : [60, 20];
+    const pp = await page.evaluate(shieldPattern, ['purple', badge]), po = await page.evaluate(shieldPattern, ['orange', badge]);
     check(tag + ' shield outlines differ in shape, not only colour', maskDiff(pp.outline, po.outline) >= 0.1, maskDiff(pp.outline, po.outline));
     check(tag + ' shield marks differ in pattern, not only colour', maskDiff(pp.mark, po.mark) >= 0.3, maskDiff(pp.mark, po.mark));
     let gray = 0;
@@ -335,7 +370,7 @@ async function visualAt(browser, size) {
 
 async function visual(browser) {
   fs.mkdirSync(SHOTS, { recursive: true });
-  for (const size of SIZES) await visualAt(browser, size);
+  for (const size of SIZES) await Promise.all(['sheets', 'fallback'].map(mode => visualAt(browser, size, mode)));
   console.log('screenshots: ' + SHOTS);
 }
 
@@ -356,17 +391,20 @@ function seedRandom(seed) {
   Math.random = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
 }
 
-/** เปิดหน้าแรกแล้วเลือกสเตจ 4: o = { id: ตัวละคร, store: localStorage ที่ใส่ไว้ก่อน, custom: ใช้ ?seed= (ไม่บันทึกสถิติ) } */
+/**
+ * เปิดหน้าแรกแล้วเลือกสเตจ 4: o = { id: ตัวละคร, store: localStorage ที่ใส่ไว้ก่อน, custom: ใช้ ?seed= (ไม่บันทึกสถิติ),
+ *   blocked: ชีตที่โหลดไม่ได้, route(context): ตั้ง route เพิ่มเอง }
+ */
 async function openMenu(browser, o) {
   const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, deviceScaleFactor: DPR });
   await context.addInitScript(freezeClock);
   await context.addInitScript(seedRandom, 20261224);
   if (o.init) await context.addInitScript(o.init);
   await context.addInitScript(kv => { for (const k in kv) localStorage.setItem(k, kv[k]); }, Object.assign({ 'coinquest.char': o.id || 'bobo' }, o.store));
+  if (o.route) await o.route(context);
+  else await blockSheets(context, o.blocked);
   const page = await context.newPage();
-  const errors = [];
-  page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-  page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') errors.push('console: ' + m.text()); });
+  const errors = watchErrors(page, o.blocked, true);
   await page.goto('http://127.0.0.1:' + PORT + '/' + (o.custom === false ? '' : '?seed=qa-king'), { waitUntil: 'networkidle' });
   // จดเสียงและข้อความที่เกมเรียกจริง
   await page.evaluate(() => {
@@ -1238,6 +1276,396 @@ async function music(browser) {
   await runScenes(browser, [['flow', musicFlow], ['leave', musicLeave], ['mute', musicMute], ['win normal', musicWin, 'normal'], ['win timed', musicWin, 'timed'], ['stages 1-3', musicStages]]);
 }
 
+// ── art ─────────────────────────────────────────────────────────
+const dataUrl = key => 'data:image/png;base64,' + fs.readFileSync(path.join(root, SHEETS[key].file)).toString('base64');
+
+/** ในหน้าเว็บ: อ่านชีตจากไฟล์บนดิสก์ (ไม่ผ่านเกม จึงใช้เทียบได้แม้เกมโหลดไฟล์ไม่ได้) เก็บพิกเซลรายช่องไว้ใน __cells */
+async function readSheets(urls) {
+  window.__cells = {};
+  const info = {};
+  for (const key in urls) {
+    const img = new Image();
+    img.src = urls[key];
+    await img.decode();
+    const cv = document.createElement('canvas');
+    cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+    const c = cv.getContext('2d', { willReadFrequently: true });
+    c.drawImage(img, 0, 0);
+    const cells = window.__cells[key] = [], o = info[key] = { w: cv.width, h: cv.height, halfAlpha: 0, margin: 256, bottoms: [] };
+    for (let y = 0; y < cv.height; y += 256) for (let x = 0; x < cv.width; x += 256) {
+      const d = c.getImageData(x, y, 256, 256).data;
+      let bottom = -1;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] !== 0 && d[i + 3] !== 255) o.halfAlpha++;
+        if (!d[i + 3]) continue;
+        const px = i / 4 % 256, py = Math.floor(i / 1024);
+        o.margin = Math.min(o.margin, px, py, 255 - px, 255 - py);
+        bottom = py;
+      }
+      cells.push(d);
+      o.bottoms.push(bottom);
+    }
+  }
+  return info;
+}
+
+/**
+ * ในหน้าเว็บ: ตัวช่วยของ phase art (ใส่ไว้ใน window.__art)
+ * look(key, k, time) วาดบอส (key 'king') หรือโล่ ('kingShield') เดี่ยว ๆ ที่ความละเอียดเท่าชีต แล้วบอกว่าตรงกับช่องไหน
+ *   โดยวางช่องให้จุด (128,240) ตรงกึ่งกลางฐานบอส และกลับด้านตาม k.face (โล่ไม่กลับ)
+ *   score = สัดส่วนของช่องที่ถูกวาดทับ × ความตรงของสีหลังหักการย้อมสี (สีที่วาด ≈ a·สีในชีต + b แยกตามช่องสี) เต็ม 1
+ *   extra = พื้นที่ทึบที่วาดเกินเงาตัวของช่องนั้น เทียบกับเงาตัว (เอฟเฟกต์ หรือของที่วาดซ้อนเกินมา)
+ */
+function artTools() {
+  const CQ = window.CQ, PK = CQ.PumpkinKing, r = CQ.debug.renderer, lv = CQ.debug.game.lv, DT = 1 / 120, PAD = 32, N = 256 + 2 * PAD;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const c = cv.getContext('2d', { willReadFrequently: true });
+
+  /** พิกเซลที่ drawKing/drawKingShield วาดจริง: ช่องของชีตเริ่มที่ (PAD, PAD) */
+  function paint(key, k, time) {
+    const keep = [r.ctx, r.cx, r.cy, r.S, r.viewW, r.sprites];
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, N, N);
+    r.ctx = c; r.S = 2; r.viewW = N / 2;
+    if (r.__art2) r.sprites = r.__art2; else r.sprites = r.__art2 = {};
+    r.cx = Math.round((k.x + k.w / 2) * 2) / 2 - 64 - PAD / 2; r.cy = Math.round((k.y + k.h) * 2) / 2 - 120 - PAD / 2; // กล้องอยู่บนกริดพิกเซลจอเหมือน render
+    c.setTransform(2, 0, 0, 2, -r.cx * 2, -r.cy * 2);
+    c.imageSmoothingEnabled = true;
+    if (key === 'king') r.drawKing(k, time); else r.drawKingShield(k, time);
+    [r.ctx, r.cx, r.cy, r.S, r.viewW, r.sprites] = keep;
+    return c.getImageData(0, 0, N, N).data;
+  }
+
+  function score(d, cell, flip) {
+    let both = 0, want = 0, more = 0;
+    const s = [0, 1, 2].map(() => ({ x: 0, y: 0, xx: 0, yy: 0, xy: 0 }));
+    for (let py = 0; py < 256; py++) for (let px = py & 1; px < 256; px += 2) {
+      const i = ((py + PAD) * N + px + PAD) * 4, j = (py * 256 + (flip ? 255 - px : px)) * 4;
+      const a = d[i + 3] > 200, b = cell[j + 3] > 0;
+      if (b) want++; else if (a) more++;
+      if (!a || !b) continue;
+      both++;
+      for (let q = 0; q < 3; q++) { const o = s[q], x = cell[j + q], y = d[i + q]; o.x += x; o.y += y; o.xx += x * x; o.yy += y * y; o.xy += x * y; }
+    }
+    if (!both) return { score: 0 };
+    let left = 0, all = 0;
+    const fit = s.map(o => {
+      const xx = o.xx - o.x * o.x / both, yy = o.yy - o.y * o.y / both, xy = o.xy - o.x * o.y / both, a = xx ? xy / xx : 0;
+      all += yy; left += yy - a * xy;
+      return [a, (o.y - a * o.x) / both];
+    });
+    return { score: both / want * (all ? 1 - left / all : 0), extra: more / want, fit: fit };
+  }
+
+  function look(key, k, time) {
+    const d = paint(key, k, time);
+    let ink = 0, low = -1, best = { cell: null, score: 0 };
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 200) { ink++; low = Math.floor(i / 4 / N); }
+    if (ink) window.__cells[key].forEach((cell, n) => { const m = score(d, cell, key === 'king' && k.face < 0); if (m.score > best.score) best = Object.assign(m, { cell: n }); });
+    return { cell: best.cell, score: best.score, extra: best.extra, fit: best.fit, ink: ink, feet: (low + 1 - PAD) / 2 - 120 }; // feet = ฐานที่วาดเทียบ k.y + k.h (px โลก)
+  }
+
+  /** บอสจริงที่ผู้เล่นอยู่ฝั่ง side (-1 ซ้าย, 1 ขวา) เดินด้วย stepKing/hitKing เท่านั้น */
+  function start(side) {
+    const k = PK.makeKing(lv);
+    k.x -= 3 * 32; // กลางเขตเดิน
+    const f = { k: k, ev: [], time: 0, ctx: { lv: lv, p: { x: k.x + side * 200 + 34, y: k.y + 56, w: 20, h: 28, dead: false }, fires: [], waves: [], minions: 0 } };
+    f.step = () => { f.time += DT; PK.stepKing(k, f.ctx, DT, f.ev); };
+    f.wake = () => { f.step(); f.step(); return f; };
+    f.break = () => { lv.sw = k.shield; f.step(); return f; };
+    f.hit = dmg => PK.hitKing(k, lv, dmg || 1, f.ev);
+    f.had = type => f.ev.some(e => e.type === type);
+    /** เดินจน stop() เป็นจริงหรือครบ sec แล้วคืนทุกภาพที่เห็น (ทุก 3 สเต็ป) */
+    f.watch = (key, sec, stop) => {
+      const seen = [];
+      for (let i = 0; i <= sec / DT && !(stop && stop()); i++) { if (i % 3 === 0) seen.push(look(key, k, f.time)); f.step(); }
+      return seen;
+    };
+    f.next = count => { k.count = count; k.rest = 0; f.step(); return f; };
+    return f;
+  }
+  window.__art = { look: look, start: start, paint: paint };
+  const render = r.render;
+  r.render = function (g, time) { window.__clock = time; render.call(this, g, time); }; // เวลาที่เกมใช้วาดเฟรมล่าสุด
+}
+
+/** ในหน้าเว็บ: พาบอสผ่านทุกสถานะด้วย stepKing/hitKing จริง คืนลำดับช่องที่ถูกวาดในแต่ละช่วง */
+function kingTour(side) {
+  const A = window.__art, KING = window.CQ.PumpkinKing.KING, out = {};
+  const put = (name, seen) => {
+    const runs = [];
+    seen.forEach(s => { if (!runs.length || runs[runs.length - 1] !== s.cell) runs.push(s.cell); });
+    out[name] = { runs: runs, min: Math.min(...seen.map(s => s.score)), extra: Math.max(...seen.map(s => s.extra)), feet: [Math.min(...seen.map(s => s.feet)), Math.max(...seen.map(s => s.feet))], fit: seen[0].fit, n: seen.length };
+  };
+  let f = A.start(side);
+  put('sleep', [0, 0.3, 0.9, 1.7].map(t => A.look('king', f.k, t)));
+  f.wake();
+  put('idle', f.watch('king', 1.6));
+  f.next(0);
+  put('wind fire', f.watch('king', 1, () => f.had('fire')));
+  put('fire', f.watch('king', KING.SPIT - 0.02));
+  put('after fire', f.watch('king', 0.3).slice(3));
+  f = A.start(side).wake().next(2);
+  put('wind slam', f.watch('king', 1, () => f.k.act === 'air'));
+  put('air', f.watch('king', 2, () => f.had('slam')));
+  put('slam', f.watch('king', KING.LAND - 0.02));
+  put('after slam', f.watch('king', 0.3).slice(3));
+  f = A.start(side).wake().break();
+  put('stun', f.watch('king', KING.STUN - 0.02));
+  f.hit();
+  put('hit', f.watch('king', KING.WINCE - 0.01));
+  // บอสเรียกฟักทองเฉพาะตอนโกรธ: ผ่านครึ่งพลังด้วยการยิงจริง
+  f.k.hp = KING.HALF + 1; f.hit(5);
+  out.angered = f.k.angered;
+  f.watch('king', 1);
+  f.next(2);
+  put('wind call', f.watch('king', 1, () => f.had('summon')));
+  out.normalFit = out.idle.fit;
+  f.break(); f.hit(99);
+  out.down = f.k.dead;
+  put('dead', f.watch('king', 1.15));
+  f.watch('king', 0.5); // เปลือกจางหายจนหมด
+  out.gone = A.look('king', f.k, f.time).ink;
+  // ตายกลางอากาศ: ยังไม่ยุบจนกว่าจะถึงพื้น
+  f = A.start(side).wake().next(2);
+  f.watch('king', 1, () => f.k.act === 'air'); f.watch('king', 0.25);
+  f.break(); Object.assign(f.k, { angered: true, hp: 1 }); f.hit();
+  put('dead in air', f.watch('king', 1, () => f.k.act !== 'air'));
+  return out;
+}
+
+/** ในหน้าเว็บ: ยิงโดนทุก every วินาทีตลอดช่วงโล่แตก คืนจำนวนภาพของแต่ละท่าในช่วงมึนและหลังมึน */
+function openWindow(every) {
+  const A = window.__art, KING = window.CQ.PumpkinKing.KING, f = A.start(-1).wake().break(), n = { stun: {}, later: {} };
+  let shot = 0;
+  for (let i = 0; f.k.shield === null; i++) {
+    if (f.time >= shot) { f.k.hp = KING.HP; f.hit(); shot = f.time + every; }
+    if (i % 4 === 0) { const c = A.look('king', f.k, f.time).cell, o = f.k.stunT > 0 ? n.stun : n.later; o[c] = (o[c] || 0) + 1; }
+    f.step();
+  }
+  return n;
+}
+
+/** ในหน้าเว็บ: ทุกภาพของโล่สี color จากสถานะจริง */
+function shieldTour(color) {
+  const A = window.__art, KING = window.CQ.PumpkinKing.KING, lv = window.CQ.debug.game.lv, out = {};
+  const f = A.start(-1);
+  lv.sw = color === 'purple' ? 'orange' : 'purple';
+  const put = (name, seen) => { out[name] = { cells: [...new Set(seen.map(s => s.cell))].sort(), min: Math.min(...seen.map(s => s.score)), extra: Math.max(...seen.map(s => s.extra)) }; };
+  put('asleep', [A.look('kingShield', f.k, 0)]);
+  f.wake();
+  put('normal', f.watch('kingShield', 1.2));
+  f.hit();
+  out.blocked = f.had('block');
+  put('hit', f.watch('kingShield', KING.BLOCK - 0.01));
+  f.step(); f.step();
+  put('after hit', f.watch('kingShield', 1.2));
+  f.break();
+  put('break', f.watch('kingShield', KING.BREAK - 0.02));
+  f.step(); f.step(); f.step();
+  put('open', f.watch('kingShield', 0.5));
+  return out;
+}
+
+async function artFiles(browser, tag) {
+  const { context, page } = await openArt(browser, {});
+  for (const [key, o] of Object.entries(page.sheetInfo)) {
+    const want = SHEETS[key];
+    check(tag + key + ' sheet is ' + want.w + 'x' + want.h, o.w === want.w && o.h === want.h, o);
+    check(tag + key + ' alpha is only 0 or 255', o.halfAlpha === 0, o.halfAlpha);
+    check(tag + key + ' keeps 4 px clear around every cell', o.margin >= 4 && o.margin < 128, o.margin);
+  }
+  check(tag + 'every king cell stands on y = 240', page.sheetInfo.king.bottoms.every(b => b === 240), page.sheetInfo.king.bottoms);
+  await context.close();
+}
+
+/** openFight + ชีตจากดิสก์ + ตัวช่วยเทียบช่อง */
+async function openArt(browser, o) {
+  const h = await openFight(browser, o);
+  h.page.sheetInfo = await h.page.evaluate(readSheets, { king: dataUrl('king'), kingShield: dataUrl('kingShield') });
+  await h.page.evaluate(artTools);
+  if (!o.route) await settled(h.page);
+  return h;
+}
+
+/** รอจนชีตบอสและโล่โหลดเสร็จหรือพัง */
+const settled = page => loaded(page, keys => { const h = CQ.debug.renderer.hauntedImages || {}; return keys.every(k => h[k] === false || (h[k] && h[k].complete)); }, Object.keys(SHEETS));
+
+// [คะแนนต่ำสุด, ของที่วาดเกินมากสุด] ภาพจากชีตล้วน ๆ ต้องตรงแทบทุกพิกเซล ท่าที่มีเอฟเฟกต์ทับ (Z, ประกาย, ดาว, เถา) ยอมให้ตามขนาดเอฟเฟกต์
+const EXACT = [0.99, 0.002], EFFECTS = { sleep: [0.99, 0.03], 'wind fire': [0.85, 0.02], stun: [0.95, 0.05], 'wind call': [0.95, 0.2] };
+/** ภาพทั้งช่วงตรงกับช่องในชีตที่ตำแหน่งยึดพอดี และไม่มีอะไรวาดเกิน */
+const clean = (v, name) => { const [min, extra] = EFFECTS[name] || EXACT; return v.min >= min && v.extra <= extra; };
+
+async function artCells(browser, tag) {
+  const { context, page, errors } = await openArt(browser, {});
+  const HARD = {
+    sleep: [3], 'wind fire': [4, 5], fire: [6], 'wind slam': [7], air: [8], slam: [9], hit: [12], 'wind call': [4], dead: [13, 14, 15], 'dead in air': [13]
+  };
+  const LOOP = { idle: [0, 1, 2], 'after fire': [0, 1, 2], 'after slam': [0, 1, 2], stun: [10, 11] };
+  const seen = new Set();
+  for (const side of [-1, 1]) {
+    const face = tag + 'facing ' + (side < 0 ? 'left' : 'right') + ': ';
+    const t = await page.evaluate(kingTour, side);
+    check(face + 'the tour really got angry and was defeated', t.angered && t.down, t);
+    for (const [name, cells] of Object.entries(HARD)) {
+      t[name].runs.forEach(c => seen.add(side + ':' + c));
+      check(face + name + ' draws cell ' + cells.join(' → '), t[name].runs.join() === cells.join() && clean(t[name], name), t[name]);
+    }
+    for (const [name, cells] of Object.entries(LOOP)) {
+      t[name].runs.forEach(c => seen.add(side + ':' + c));
+      const all = name.startsWith('after') || cells.every(c => t[name].runs.includes(c));
+      check(face + name + ' loops cells ' + cells.join(), all && t[name].runs.every(c => cells.includes(c)) && clean(t[name], name), t[name]);
+    }
+    // แถวทึบสุดท้ายของชีตคือ y = 240 จุดยึดอยู่ที่ขอบบนของแถวนั้น ภาพจึงจบที่ฐาน + ครึ่งหน่วย
+    const feet = Object.entries(t).filter(([, v]) => v && v.feet);
+    const off = feet.filter(([, v]) => v.feet[0] !== 0.5 || v.feet[1] !== 0.5).map(([n, v]) => n + ' ' + v.feet);
+    check(face + 'feet are drawn at k.y + k.h in every pose', feet.length >= 14 && off.length === 0, off);
+    check(face + 'nothing is left after the death animation', t.gone === 0, t.gone);
+    check(face + 'calm colours come straight from the sheet', t.normalFit.every(f => Math.abs(f[0] - 1) < 0.03 && Math.abs(f[1]) < 4), t.normalFit);
+    const tint = t['wind call'].fit.map(f => f[0] * 128 + f[1]); // สีเทากลางในชีตกลายเป็นสีอะไรตอนโกรธ
+    check(face + 'anger tints the sprite red', tint[0] - tint[1] >= 30 && tint[0] - tint[2] >= 30, tint);
+  }
+  check(tag + 'all 16 king cells were seen in both directions', seen.size === 32, [...seen]);
+
+  // วาดกลับด้านรอบกึ่งกลางตัวพอดี
+  const mirror = await page.evaluate(() => {
+    const A = window.__art, k = A.start(-1).wake().k, d = [1, -1].map(face => { k.face = face; return Array.from(A.paint('king', k, 0)); }), N = Math.sqrt(d[0].length / 4);
+    let bad = 0;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const i = (y * N + x) * 4, j = (y * N + N - 1 - x) * 4;
+      if (d[0][i + 3] <= 200 && d[1][j + 3] <= 200) continue; // เงาโปร่งบนพื้นไม่นับ
+      if ([0, 1, 2, 3].some(q => Math.abs(d[0][i + q] - d[1][j + q]) > 2)) bad++;
+    }
+    return bad;
+  });
+  check(tag + 'left and right are mirror images around the middle of the body', mirror === 0, mirror);
+
+  for (const every of [0.3, 0.2]) {
+    const n = await page.evaluate(openWindow, every);
+    const share = o => (o[12] || 0) / Object.values(o).reduce((a, b) => a + b, 0);
+    check(tag + 'shot every ' + every + ' s: the wince shows but stays a minority', n.stun[12] > 0 && n.later[12] > 0 && share(n.stun) <= 0.3 && share(n.later) <= 0.3 && n.stun[10] > 0 && n.stun[11] > 0, { n, stun: share(n.stun), later: share(n.later) });
+  }
+
+  const cells = new Set();
+  for (const [color, row] of [['purple', 0], ['orange', 4]]) {
+    const t = await page.evaluate(shieldTour, color), name = tag + color + ' shield: ';
+    const is = (k, want) => t[k].cells.join() === want.map(c => c + row).join() && clean(t[k]);
+    Object.values(t).forEach(v => v.cells && v.cells.forEach(c => c !== null && cells.add(c)));
+    check(name + 'normal alternates two cells', is('normal', [0, 1]) && is('after hit', [0, 1]), t);
+    check(name + 'a blocked shot shows the hit cell', t.blocked && is('hit', [2]), t);
+    check(name + 'breaking shows the broken cell in its own colour, then nothing', is('break', [3]) && t.open.cells.join() === '' && t.asleep.cells.join() === '', t);
+  }
+  check(tag + 'all 8 shield cells were seen', cells.size === 8, [...cells]);
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+/** ภาพที่ใช้กับบอสในเกมตอนนี้: 'sheet' | 'code' | null (ไม่ได้วาด) */
+const drawnWith = (page, key) => page.evaluate(key => {
+  const l = window.__art.look(key, CQ.debug.game.boss, window.__clock);
+  return !l.ink ? null : l.score >= 0.85 ? 'sheet' : 'code';
+}, key);
+
+/** สู้จนชนะโดยเกมใช้ภาพตาม want = { king, kingShield } ('sheet' | 'code') */
+async function fightLooks(page, name, want) {
+  await place(page, await roomX(page, 24));
+  need('บอสตื่น', await until(page, awake, 30));
+  const looks = async () => ({ king: await drawnWith(page, 'king'), kingShield: await drawnWith(page, 'kingShield') });
+  let got = await looks();
+  check(name + 'king is drawn from ' + want.king + ', shield from ' + want.kingShield, JSON.stringify(got) === JSON.stringify(want), got);
+  await setBoss(page, { rest: 0 });
+  need('พ่นไฟ', await until(page, g => { g.player.invuln = 1e9; return g.fires.length > 0; }, 120));
+  await page.evaluate(() => { const g = CQ.debug.game; CQ.Switches.setState(g.lv, g.boss.shield, [g.player]); });
+  await step(page, 2);
+  got = await looks();
+  check(name + 'king is stunned, still from ' + want.king, (await read(page)).boss.stunT > 0 && got.king === want.king, got);
+  await setBoss(page, { angered: true, hp: 1, openT: FAR, rest: FAR });
+  need('บอสแพ้', await hold(page, ['ArrowRight', 'KeyX'], g => g.boss.dead, 400));
+  need('เหรียญออก', await until(page, g => g.boss.dropped, 120));
+  await step(page, 60);
+  check(name + 'the fight can be won and drops 5 coins', (await read(page)).coins === 5);
+}
+
+async function artBlocked(browser, tag, blocked) {
+  const { context, page, errors } = await openArt(browser, { blocked });
+  const kind = k => blocked.includes(k) ? 'code' : 'sheet';
+  await fightLooks(page, tag, { king: kind('king'), kingShield: kind('kingShield') });
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+/** ไฟล์ค้างอยู่ แล้วมาถึง (ok) หรือพัง กลางไฟต์ */
+async function artLate(browser, tag, ok) {
+  const held = [];
+  const keys = Object.keys(SHEETS);
+  const { context, page, errors } = await openArt(browser, {
+    blocked: ok ? [] : keys, route: async c => { for (const k of keys) await c.route('**/' + SHEETS[k].file, r => { held.push(r); }); }
+  });
+  await wakeCalm(page);
+  const looks = async () => [await drawnWith(page, 'king'), await drawnWith(page, 'kingShield')].join();
+  const before = await looks();
+  check(tag + 'code drawing is used while the files are on their way', held.length === 2 && before === 'code,code', { held: held.length, before });
+  for (const r of held) await (ok ? r.continue() : r.abort());
+  await settled(page);
+  await step(page, 2);
+  const want = ok ? 'sheet' : 'code', after = await looks();
+  check(tag + 'the same fight goes on, drawn from ' + want, after === want + ',' + want, after);
+  await page.evaluate(() => { const g = CQ.debug.game; g.boss = CQ.PumpkinKing.makeKing(g.lv); });
+  await fightLooks(page, tag, { king: want, kingShield: want });
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+/** เปิดจากไฟล์ตรง ๆ: canvas ถูกห้ามอ่านพิกเซล การย้อมสีต้องไม่พึ่งการอ่าน */
+async function artFile(browser, tag) {
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+  await context.addInitScript(freezeClock);
+  const page = await context.newPage(), errors = watchErrors(page, []);
+  await page.goto('file://' + root + '/index.html');
+  await page.locator('.stage-haunted').click();
+  await step(page, 2);
+  await page.locator('#btn-normal').click();
+  await step(page, 10);
+  await settled(page);
+  for (const patch of [{}, { angered: true, hp: 20 }, { flash: 0.1, winceT: 0.7 }, { shield: 'purple' }]) await page.evaluate(pose, { boss: Object.assign({}, OPEN, patch) });
+  check(tag + 'sheets load and every tint draws over file://', await page.evaluate(() => ['king', 'kingShield'].every(k => CQ.debug.renderer.hauntedImage(k))) && errors.length === 0, errors);
+  await context.close();
+}
+
+/** ผู้เล่นพลาด = บอสหยุดเดินทั้งตัว ภาพชั่วขณะ (กะพริบขาว สะดุ้ง โล่แตก) ต้องจบเอง ไม่ค้างตลอดท่าพลาด */
+async function artFreeze(browser, tag) {
+  const { context, page, errors } = await openArt(browser, {});
+  await wakeCalm(page);
+  const at = () => page.evaluate(() => { const g = CQ.debug.game, t = window.__clock; return { t: g.boss.t, king: window.__art.look('king', g.boss, t), shield: window.__art.look('kingShield', g.boss, t).cell, dying: g.deathAnim !== null }; });
+  await page.evaluate(() => {
+    const g = CQ.debug.game, p = g.player, k = g.boss;
+    CQ.Switches.setState(g.lv, k.shield, [p]);
+    p.hp = 1; p.invuln = 0;
+    window.__step(1);
+    CQ.PumpkinKing.hitKing(k, g.lv, 1, []);
+    g.fires.push({ x: p.x + p.w / 2, y: p.y + 14, vx: 0, vy: 0, r: 8, kind: 'ghost', t: 0, life: 5 });
+    window.__step(1);
+  });
+  const a = await at();
+  await step(page, 30);
+  const b = await at();
+  check(tag + 'player dies in the frame of a hit on a freshly broken shield', a.dying && b.dying && a.t === b.t && a.king.cell === 12 && a.shield >= 3 && a.shield % 4 === 3, { a, b });
+  check(tag + 'the wince, white flash and broken shield end while the player falls', [10, 11].includes(b.king.cell) && Math.abs(b.king.fit[0][0] - 1) < 0.03 && b.shield === null, b);
+  need('เกิดใหม่', await until(page, g => g.deathAnim === null, 120));
+  const c = await at();
+  check(tag + 'after the restart the king sleeps with nothing left over', c.king.cell === 3 && c.king.score >= 0.99 && c.shield === null, c);
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
+async function art(browser) {
+  await runScenes(browser, [
+    ['files', artFiles], ['cells', artCells], ['no king file', artBlocked, ['king']], ['no shield file', artBlocked, ['kingShield']],
+    ['late', artLate, true], ['late failure', artLate, false], ['freeze', artFreeze], ['file://', artFile]
+  ]);
+}
+
 /** แต่ละฉากมี page ของตัวเองและรันพร้อมกัน ฉากที่ล้มกลางทาง = FAIL */
 async function runScenes(browser, scenes) {
   await Promise.all(scenes.map(([name, run, arg]) => run(browser, '[' + name + '] ', arg).then(
@@ -1245,7 +1673,7 @@ async function runScenes(browser, scenes) {
     e => check('[' + name + '] scene finished', false, String(e && e.stack || e).split('\n').slice(0, 3).join(' | ')))));
 }
 
-const PHASES = { visual: visual, fight: fight, music: music };
+const PHASES = { visual: visual, art: art, fight: fight, music: music };
 
 (async () => {
   if (!PHASES[phase]) {

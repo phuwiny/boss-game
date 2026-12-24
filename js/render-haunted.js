@@ -33,7 +33,9 @@
     hop: 'assets/haunted/2026-11-15_pumpkin-hop.png',
     fire: 'assets/haunted/2026-11-15_pumpkin-fire.png',
     fireball: 'assets/haunted/2026-11-15_fireball.png',
-    decor: 'assets/haunted/2026-11-15_decor.png'
+    decor: 'assets/haunted/2026-11-15_decor.png',
+    king: 'assets/haunted/2026-12-24_pumpkin-king.png',
+    kingShield: 'assets/haunted/2026-12-24_pumpkin-king-shield.png'
   };
   Renderer.prototype.hauntedImage = function (key, path) {
     const cache = this.hauntedImages || (this.hauntedImages = {});
@@ -866,7 +868,7 @@
     }
   }
 
-  // ── บอสราชาฟักทอง (ภาพสำรองวาดด้วยโค้ด) ─────────────────────────
+  // ── บอสราชาฟักทอง (ชีตภาพ + ภาพสำรองวาดด้วยโค้ด) ─────────────────
   // พิกัดในตัว: (0,0) = กึ่งกลางเท้า หันขวา ตัวกว้าง ~88 สูง ~80 ยอดมงกุฎ ~ -106 โล่รัศมี 60 ศูนย์กลาง (0,-56)
   const KING_PAL = {
     normal: { line: '#3d1203', dark: '#b4490c', mid: '#ee8420', light: '#ffae4a' },
@@ -879,20 +881,99 @@
   };
   const KING_SHIELD_Y = 56, KING_SHIELD_R = 60;
 
-  /** ท่าจาก state ของ js/pumpkin-king.js */
-  function kingPose(k) {
+  /**
+   * ท่าจาก state ของ js/pumpkin-king.js
+   * still = วินาทีที่บอสหยุดเดินมาแล้ว (ดู kingStill) หักจากเวลาค้างภาพ ท่าชั่วขณะจึงจบเองแม้เกมไม่เดินบอส
+   */
+  function kingPose(k, still) {
+    const past = still || 0;
     if (k.dead) return 'dead';
-    if (k.state === 'sleep') return 'sleep';
+    if (k.winceT - past > CQ.PumpkinKing.KING.WINCE_GAP) return 'hit';
     if (k.stunT > 0) return 'stun';
+    if (k.landT - past > 0) return 'slam';
     if (k.act === 'air') return 'air';
+    if (k.act === 'windSlam') return 'crouch';
     if (k.act === 'windFire') return 'warn';
     if (k.act === 'windCall') return 'call';
-    if (k.act === 'windSlam') return 'crouch';
-    if (k.flash > 0) return 'hit';
-    if (k.spitT > 0) return 'spit';
+    if (k.spitT - past > 0) return 'spit';
+    if (k.state === 'sleep') return 'sleep';
     return 'idle';
   }
   Renderer.prototype.kingPose = kingPose; // ให้ QA ตรวจท่าจาก state ที่ stepKing สร้างจริง
+
+  /** บอสหยุดเดินมากี่วินาทีแล้ว: ตอนผู้เล่นพลาดหรือหยุดเกม stepKing ไม่ถูกเรียก (k.t ค้าง) แต่เวลาวาดยังเดิน */
+  Renderer.prototype.kingStill = function (k, time) {
+    if (this.stillKing !== k || this.stillT !== k.t) { this.stillKing = k; this.stillT = k.t; this.stillAt = time; }
+    return Math.max(0, time - this.stillAt);
+  };
+
+  // ── ชีตบอสและโล่: ช่องละ 256 px วาดครึ่งขนาด จุด (128,240) ของช่องอยู่กลางฐานบอส ──
+  const KING_CELL = 256;
+  const KING_IDLE = [0, 1, 0, 2]; // ผ่านช่องกลางทุกครั้ง หายใจขึ้นลงไม่กระตุก
+
+  /** ช่องในชีตบอสของแต่ละท่า */
+  function kingCell(pose, k, time) {
+    switch (pose) {
+      case 'dead': return k.act === 'air' || k.deadT < 0.3 ? 13 : k.deadT < 0.7 ? 14 : 15; // ยุบเมื่อถึงพื้นแล้ว
+      case 'hit': return 12;
+      case 'stun': return 10 + Math.floor(time * 4) % 2;
+      case 'slam': return 9;
+      case 'air': return 8;
+      case 'crouch': return 7;
+      case 'warn': return k.actT > CQ.PumpkinKing.KING.WIND_FIRE / 2 ? 4 : 5;
+      case 'call': return 4; // ไม่ใช้ช่องแก้มเรืองแสง ให้ต่างจากท่าพ่นไฟ
+      case 'spit': return 6;
+      case 'sleep': return 3;
+      default: return KING_IDLE[Math.floor(time * 4) % 4];
+    }
+  }
+
+  // สีย้อมทับชีตทั้งแผ่น [โหมดผสม, สี]: โกรธ = ตัวแดงแต่ตาเขียวและมงกุฎทองยังสว่าง / โดนยิง = ฟอกขาว
+  const KING_TINT = { angry: ['color-burn', '#ffb0a0'], white: ['source-over', 'rgba(255,255,255,0.7)'] };
+
+  /** ชีตบอสที่ย้อมสีแล้ว ย้อมครั้งเดียวแล้วแคชรวมกับสไปรต์อื่น (ไม่อ่านพิกเซล จึงใช้กับ file:// ได้) */
+  Renderer.prototype.kingSheet = function (art, tint) {
+    const key = 'hart_king_' + tint;
+    let cv = this.sprites[key];
+    if (!cv) {
+      cv = this.sprites[key] = document.createElement('canvas');
+      cv.width = art.naturalWidth; cv.height = art.naturalHeight;
+      const c = cv.getContext('2d');
+      c.drawImage(art, 0, 0);
+      c.globalCompositeOperation = KING_TINT[tint][0];
+      c.fillStyle = KING_TINT[tint][1];
+      c.fillRect(0, 0, cv.width, cv.height);
+      c.globalCompositeOperation = 'destination-in'; // คืนพื้นโปร่ง
+      c.drawImage(art, 0, 0);
+    }
+    return cv;
+  };
+
+  /** วาดช่องของชีตบอสหรือโล่ โดยจุดยึดอยู่ที่ (0,0) */
+  function kingSprite(c, sheet, cell) {
+    c.drawImage(sheet, cell % 4 * KING_CELL, Math.floor(cell / 4) * KING_CELL, KING_CELL, KING_CELL, -64, -120, 128, 128);
+  }
+
+  /** ท่าเรียกฟักทอง: เถาจากช่อง 4 ของชีต (ไม่ย้อมสี) โบกสองข้างหลังตัว ให้ต่างจากตอนเริ่มสูดลมพ่นไฟ */
+  function kingArms(c, art, time) {
+    for (let s = -1; s <= 1; s += 2) {
+      c.save();
+      c.scale(s, 1);
+      c.translate(-30, -52); // โคนเถาอยู่หลังตัว
+      c.rotate(-0.25 + Math.sin(time * 14 + s) * 0.15);
+      c.drawImage(art, 40, KING_CELL + 28, 84, 80, -34, -32, 42, 40);
+      c.restore();
+    }
+  }
+
+  /** ประกายไฟผีถูกสูดเข้าปากที่ (mx, my) ตอนเตือนก่อนพ่นไฟ */
+  function kingSparks(ctx, time, mx, my) {
+    ctx.fillStyle = '#c9ffe4';
+    for (let i = 0; i < 6; i++) {
+      const f = (time * 2 + i / 6) % 1, a = -1.4 + i * 0.4, d = 44 * (1 - f) + 12;
+      ellipse(ctx, mx + Math.cos(a) * d, my + Math.sin(a) * d, 1.5 + f * 2.5, 1.5 + f * 2.5); ctx.fill();
+    }
+  }
 
   function poly(c, pts) {
     c.beginPath();
@@ -1053,17 +1134,11 @@
     });
   }
 
-  Renderer.prototype.drawKing = function (k, time) {
-    const ctx = this.ctx;
-    if (k.x + k.w + 80 < this.cx || k.x - 80 > this.cx + this.viewW) return;
-    if (k.dead && k.deadT > 1.6) return;
-    const pose = kingPose(k);
-    const white = k.flash > 0 || (k.dead && k.deadT < 0.3 && Math.floor(k.deadT * 14) % 2 === 0);
-    const angry = !!k.angered && !k.dead && pose !== 'sleep';
+  /** ภาพสำรองของตัวบอส วาดด้วยโค้ด กึ่งกลางเท้าอยู่ที่ (0,0) หันขวา */
+  function kingByCode(ctx, k, pose, time, white, angry) {
     const P = KING_PAL[white ? 'white' : angry ? 'angry' : 'normal'];
     const cape = KING_CAPE[white ? 'white' : 'normal'];
     const ink = white ? '#b8a8c8' : P.line;
-    const cx = k.x + k.w / 2, by = k.y + k.h;
     const breath = Math.sin(time * 3) * 0.015;
     // sx/sy = ยืดหด, lean = เอน, tilt = มงกุฎเอียง
     let sx = 1 - breath, sy = 1 + breath, lean = 0, lift = 0, tilt = -0.2, crownX = -3, crownDrop = 0;
@@ -1075,6 +1150,7 @@
     } else if (pose === 'call') { sy = 1.03; eyes = 'happy'; mouth = 'laugh'; tilt = -0.3 + Math.sin(time * 18) * 0.08; }
     else if (pose === 'spit') { sx = 0.97; sy = 1.02; lean = 0.16; tilt = -0.38; eyes = 'squint'; mouth = 'spit'; }
     else if (pose === 'crouch') { sx = 1.2; sy = 0.7; tilt = -0.08; eyes = 'squint'; mouth = 'clench'; }
+    else if (pose === 'slam') { sx = 1.3; sy = 0.58; tilt = 0.1; crownDrop = 3; eyes = 'hurt'; mouth = 'wavy'; }
     else if (pose === 'air') { sx = 0.9; sy = 1.12; lift = 1; tilt = -0.32; crownDrop = -7; eyes = 'wide'; mouth = 'clench'; }
     else if (pose === 'stun') { lean = Math.sin(time * 5) * 0.1 - 0.06; sy = 0.95; tilt = 0.62; crownX = 14; crownDrop = 8; eyes = 'spiral'; mouth = 'wavy'; }
     else if (pose === 'hit') { sx = 1.08; sy = 0.92; lean = -0.14; tilt = -0.45; eyes = 'hurt'; mouth = 'o'; prog = 0.6; }
@@ -1085,22 +1161,6 @@
     }
     const rx = 42 * sx, ry = 40 * sy;
 
-    ctx.save();
-    if (k.dead && k.deadT > 1.0) ctx.globalAlpha = Math.max(0, 1 - (k.deadT - 1.0) / 0.6);
-    ctx.translate(cx, by);
-    // เงาบนพื้น (อยู่ที่พื้นแม้ตัวลอย)
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ellipse(ctx, 0, k.floorY - k.y, pose === 'air' ? 30 : 48, pose === 'air' ? 4 : 6); ctx.fill();
-    ctx.scale(k.face < 0 ? -1 : 1, 1);
-    if (angry) {
-      // ไอโกรธสีแดง
-      ctx.fillStyle = 'rgba(255,40,20,0.3)';
-      for (let i = 0; i < 7; i++) {
-        const a = Math.PI * (1 + i / 6), f = 1 + 0.12 * Math.sin(time * 11 + i * 2);
-        const x = Math.cos(a), y = Math.sin(a);
-        poly(ctx, [x * 40 - y * 9, -40 + y * 38 + x * 9, x * 64 * f, -40 + y * 60 * f, x * 40 + y * 9, -40 + y * 38 - x * 9]); ctx.fill();
-      }
-    }
     if (pose === 'call') kingVines(ctx, time);
     if (pose === 'air') {
       // รากห้อยใต้ตัว
@@ -1148,14 +1208,8 @@
     ctx.rotate(tilt);
     kingCrown(ctx, white);
     ctx.restore();
-    if (pose === 'warn') {
-      // ประกายไฟผีถูกสูดเข้าปาก
-      ctx.fillStyle = '#c9ffe4';
-      for (let i = 0; i < 6; i++) {
-        const f = (time * 2 + i / 6) % 1, a = -1.1 + i * 0.44, d = 44 * (1 - f) + 12;
-        ellipse(ctx, 14 + Math.cos(a) * d, -ry * 0.6 + Math.sin(a) * d, 1.5 + f * 2.5, 1.5 + f * 2.5); ctx.fill();
-      }
-    } else if (pose === 'spit') {
+    if (pose === 'warn') kingSparks(ctx, time, 14, -ry * 0.6);
+    else if (pose === 'spit') {
       ctx.fillStyle = 'rgba(125,255,176,0.6)';
       poly(ctx, [30, -ry * 0.7, 62, -ry * 1.05, 54, -ry * 0.68, 66, -ry * 0.6, 54, -ry * 0.5, 60, -ry * 0.15, 30, -ry * 0.45]); ctx.fill();
     } else if (pose === 'crouch') {
@@ -1163,6 +1217,41 @@
       ctx.fillStyle = 'rgba(210,190,230,0.75)';
       [-1, 1].forEach(function (s) { ellipse(ctx, s * 56, -4, 7, 4); ctx.fill(); ellipse(ctx, s * 64, -9, 4, 3); ctx.fill(); });
     }
+  }
+
+  Renderer.prototype.drawKing = function (k, time) {
+    const ctx = this.ctx;
+    if (k.x + k.w + 80 < this.cx || k.x - 80 > this.cx + this.viewW) return;
+    if (k.dead && k.deadT > 1.6) return;
+    const still = this.kingStill(k, time), pose = kingPose(k, still);
+    const art = this.hauntedImage('king');
+    const white = k.flash - still > 0 || (k.dead && k.deadT < 0.3 && Math.floor(k.deadT * 14) % 2 === 0);
+    const angry = !!k.angered && !k.dead && pose !== 'sleep';
+    let cx = k.x + k.w / 2, by = k.y + k.h;
+    if (art) { cx = Math.round(cx * this.S) / this.S; by = Math.round(by * this.S) / this.S; } // ตรงกริดพิกเซลจอ ภาพคมและไม่สั่น
+    const fadeAt = art ? 1.2 : 1.0; // เริ่มจางหาย (ชีตมีภาพเปลือกให้เห็นก่อน)
+
+    ctx.save();
+    if (k.dead && k.deadT > fadeAt) ctx.globalAlpha = Math.max(0, 1 - (k.deadT - fadeAt) / (1.6 - fadeAt));
+    ctx.translate(cx, by);
+    // เงาบนพื้น (อยู่ที่พื้นแม้ตัวลอย)
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ellipse(ctx, 0, k.floorY - k.y, pose === 'air' ? 30 : 48, pose === 'air' ? 4 : 6); ctx.fill();
+    ctx.scale(k.face < 0 ? -1 : 1, 1);
+    if (angry) {
+      // ไอโกรธสีแดง
+      ctx.fillStyle = 'rgba(255,40,20,0.3)';
+      for (let i = 0; i < 7; i++) {
+        const a = Math.PI * (1 + i / 6), f = 1 + 0.12 * Math.sin(time * 11 + i * 2);
+        const x = Math.cos(a), y = Math.sin(a);
+        poly(ctx, [x * 40 - y * 9, -40 + y * 38 + x * 9, x * 64 * f, -40 + y * 60 * f, x * 40 + y * 9, -40 + y * 38 - x * 9]); ctx.fill();
+      }
+    }
+    if (art) {
+      if (pose === 'call') kingArms(ctx, art, time);
+      kingSprite(ctx, white ? this.kingSheet(art, 'white') : angry ? this.kingSheet(art, 'angry') : art, kingCell(pose, k, time));
+      if (pose === 'warn') kingSparks(ctx, time, 18, -36);
+    } else kingByCode(ctx, k, pose, time, white, angry);
     ctx.restore();
     if (pose === 'stun') {
       // ดาววนเหนือหัว
@@ -1191,12 +1280,25 @@
     else { c.beginPath(); c.rect(1, 1, 30, 30); paint(c, P.mid, P.light, 2); squareMark(c, P, P.line); }
   }
 
-  /** โล่ผีรอบบอส (ไม่วาดตอนหลับ โล่แตก หรือแพ้) ม่วง = วงกลม ส้ม = แปดเหลี่ยม กลางโปร่งเห็นหน้าบอส */
+  /**
+   * โล่ผีรอบบอส (ไม่วาดตอนหลับหรือแพ้) กลางโปร่งเห็นหน้าบอส ลายม่วง = พระจันทร์ ส้ม = สี่เหลี่ยม
+   * ชีตมีภาพโดนยิงและเศษโล่หลังแตก ภาพสำรอง: ม่วง = วงกลม ส้ม = แปดเหลี่ยม
+   */
   Renderer.prototype.drawKingShield = function (k, time) {
-    if (!k.shield || k.dead || k.state === 'sleep') return;
-    const ctx = this.ctx, color = k.shield, R = KING_SHIELD_R;
+    if (k.dead || k.state === 'sleep') return;
+    const ctx = this.ctx, R = KING_SHIELD_R, art = this.hauntedImage('kingShield');
+    const still = this.kingStill(k, time);
+    const color = k.shield || (art && k.breakT - still > 0 ? k.breakColor : null);
     const x = k.x + k.w / 2, y = k.y + k.h - KING_SHIELD_Y;
-    if (x + R + 16 < this.cx || x - R - 16 > this.cx + this.viewW) return;
+    if (!color || x + R + 16 < this.cx || x - R - 16 > this.cx + this.viewW) return;
+    if (art) {
+      const cell = !k.shield ? 3 : k.blockT - still > 0 ? 2 : Math.floor(time * 3) % 2;
+      ctx.save();
+      ctx.translate(Math.round(x * this.S) / this.S, Math.round((k.y + k.h) * this.S) / this.S); // จุดยึดเดียวกับตัวบอส
+      kingSprite(ctx, art, cell + (color === 'orange' ? 4 : 0)); // ไม่กลับด้าน ลายพระจันทร์จึงหันทางเดิมเสมอ
+      ctx.restore();
+      return;
+    }
     const P = BLOCK[color];
     const ring = function (r) {
       ctx.beginPath();

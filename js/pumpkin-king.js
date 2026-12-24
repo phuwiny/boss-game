@@ -29,7 +29,13 @@
     FIRE_SPEED: 200,
     FIRE_R: 8,
     FIRE_LIFE: 4.5,
-    SPIT: 0.3,             // เวลาที่ค้างท่าพ่นหลังปล่อยลูกไฟ (ใช้วาดภาพ)
+    // เวลาที่ค้างภาพ (ใช้วาดเท่านั้น ไม่มีผลต่อกติกา)
+    SPIT: 0.3,             // ท่าพ่นหลังปล่อยลูกไฟ
+    LAND: 0.24,            // ท่าตัวแบนหลังทุบพื้น
+    WINCE: 0.14,           // ท่าสะดุ้งตอนโดนยิง
+    WINCE_GAP: 0.6,        // เว้นช่วงก่อนสะดุ้งอีกครั้ง โดนยิงรัวจึงยังเห็นท่าอื่น
+    BLOCK: 0.14,           // โล่โดนยิง
+    BREAK: 0.35,           // เศษโล่หลังแตก
     SPREAD: [-0.42, -0.16, 0.1],
     HOP_V: 560,            // ความเร็วกระโดดตอนทุบพื้น
     WAVE_SPEED: 230,
@@ -61,7 +67,13 @@
       stunT: 0,
       act: 'idle',             // idle | windFire | windSlam | windCall | air
       actT: 0,                 // เวลาเตือนที่เหลือ
-      spitT: 0,                // เวลาที่ยังค้างท่าพ่น (ตั้งเฉพาะตอนปล่อยลูกไฟจริง)
+      // เวลาที่ยังค้างภาพ: ตั้งเฉพาะตอนเกิดเหตุการณ์จริง ใช้วาดเท่านั้น
+      spitT: 0,                // พ่นไฟ
+      landT: 0,                // ทุบพื้น
+      winceT: 0,               // สะดุ้ง (WINCE) + เว้นช่วง (WINCE_GAP)
+      blockT: 0,               // โล่โดนยิง
+      breakT: 0,               // เศษโล่
+      breakColor: null,        // สีของโล่ที่แตก
       rest: KING.REST,         // เวลาถึงท่าถัดไป
       count: 0,                // ลำดับท่าในรอบ
       angered: false,
@@ -86,6 +98,9 @@
 
   function breakShield(k, ev) {
     ev.push({ type: 'shieldBreak', color: k.shield });
+    k.breakT = KING.BREAK;
+    k.breakColor = k.shield;
+    k.blockT = 0;
     k.shield = null;
     k.openT = KING.OPEN;
     k.stunT = KING.STUN;
@@ -145,6 +160,7 @@
   function land(k, waves, ev) {
     k.rest = restTime(k);
     if (k.noWave) return;
+    k.landT = KING.LAND;
     const cx = k.x + k.w / 2;
     [-1, 1].forEach(function (dir) {
       waves.push({ x: cx + dir * k.w / 2, y: k.y + k.h, dir: dir, dist: 0, t: 0 });
@@ -184,6 +200,10 @@
     k.t += dt;
     if (k.flash > 0) k.flash = Math.max(0, k.flash - dt);
     if (k.spitT > 0) k.spitT = Math.max(0, k.spitT - dt);
+    if (k.landT > 0) k.landT = Math.max(0, k.landT - dt);
+    if (k.winceT > 0) k.winceT = Math.max(0, k.winceT - dt);
+    if (k.blockT > 0) k.blockT = Math.max(0, k.blockT - dt);
+    if (k.breakT > 0) k.breakT = Math.max(0, k.breakT - dt);
     if (k.dead) {
       k.deadT += dt;
       if (k.act === 'air') fall(k, dt); // ตายกลางอากาศ: ร่วงถึงพื้นก่อน
@@ -229,13 +249,14 @@
   function hitKing(k, lv, dmg, ev) {
     if (k.dead) return;
     if (k.state === 'sleep') { wake(k, lv, ev); return; }
-    if (k.shield) { ev.push({ type: 'block' }); return; }
+    if (k.shield) { k.blockT = KING.BLOCK; ev.push({ type: 'block' }); return; }
     // ครั้งแรกที่ถึงครึ่ง นัดเดียวลดข้ามครึ่งไม่ได้
     const floor = k.angered ? 0 : KING.HALF;
     const hp = Math.max(floor, k.hp - dmg);
     const dealt = k.hp - hp;
     k.hp = hp;
     k.flash = 0.12;
+    if (k.winceT <= 0) k.winceT = KING.WINCE + KING.WINCE_GAP;
     if (hp <= 0) {
       k.dead = true;
       k.deadT = 0;
