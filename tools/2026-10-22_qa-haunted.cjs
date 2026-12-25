@@ -1019,9 +1019,6 @@ async function motion(browser) {
 }
 
 // ── perf ────────────────────────────────────────────────────────
-// RAF p95 สเตจ 4 (มีความมืด) เทียบ Castle ใน browser เดียวกัน ที่ 1366×768 และ 390×844 (มือถือ)
-// วิธีเดียวกับ tools/2026-10-16_qa-resolution-performance.cjs: หยุดเกม แทน render ของ loop ด้วย noop
-// แล้วเรียก render เองทุก RAF (40 เฟรมอุ่นเครื่อง + 120 เฟรมวัด) สลับลำดับสเตจทุกรอบ เปิดหน้าใหม่ทุกครั้ง
 /**
  * ในหน้าเว็บ (เกมหยุดอยู่): จัดห้องบอสให้ของเต็มจอ = ราชาฟักทองมีโล่ คลื่น 2 ลูก ลูกไฟ 3 ลูก ฟักทองที่เรียกมา 2 ตัว
  * ลูปเกมยังขยับกล้องตามผู้เล่นแม้หยุดเกม จึงวางผู้เล่นให้จุดที่กล้องตามคือกึ่งกลางบอส (กล้องจึงนิ่งตลอดการวัด)
@@ -1055,6 +1052,7 @@ function kingScene() {
   const seen = b => b.x >= r.cx && b.x + b.w <= r.cx + r.viewW && b.y >= r.cy && b.y + b.h <= r.cy + r.viewH;
   window.__kingSeen = () => ({
     shield: g.boss.shield, king: seen(g.boss),
+    ring: seen({ x: cx - 60, y: floor - 116, w: 120, h: 120 }), // วงโล่: กึ่งกลางสูงจากพื้น 56 รัศมี 60 (KING_SHIELD_Y/R ใน render-haunted)
     waves: g.waves.filter(w => seen(CQ.PumpkinKing.waveBox(w))).length,
     fires: g.fires.filter(f => seen({ x: f.x - f.r, y: f.y - f.r, w: 2 * f.r, h: 2 * f.r })).length,
     minions: g.enemies.filter(e => e.summoned && seen(e)).length,
@@ -1062,6 +1060,9 @@ function kingScene() {
   });
 }
 
+// สเตจ 4 (มีความมืด) เทียบ Castle ใน browser เดียวกัน ที่ 1366×768 และ 390×844 (มือถือ)
+// หยุดเกม แทน render ของ loop ด้วย noop แล้วเรียก render เองทุก RAF: วัดช่วงห่างของ RAF ก่อน แล้ววัดเวลาวาดจริง
+// สลับลำดับสเตจทุกรอบ เปิดหน้าใหม่ทุกครั้ง
 async function perf(browser) {
   const ROUNDS = +(process.env.QA_ROUNDS || 6);
   const sizes = [
@@ -1149,10 +1150,10 @@ async function perf(browser) {
     gate('haunted', h);
     const k = stat('king');
     report('king room', k);
-    const full = s => s.shield && s.king && s.waves === 2 && s.fires === 3 && s.minions === 2;
+    const full = s => s.shield && s.ring && s.king && s.waves === 2 && s.fires === 3 && s.minions === 2;
     const bad = scenes.filter(r => r.frames.length !== 90 || !r.frames.every(full));
     console.log('      ' + label + ' king scene: view ' + scenes[0].frames[0].viewW + ' px wide, ' + scenes.reduce((n, r) => n + r.frames.filter(full).length, 0) + ' of ' + ROUNDS * 90 + ' measured frames with every item on screen');
-    check(label + ': king room scene has shield, 2 waves, 3 fires, 2 pumpkins on screen in every measured frame', scenes.length === ROUNDS && bad.length === 0, bad.map(r => [r.round, r.frames.find(s => !full(s))]));
+    check(label + ': king room scene has shield ring, 2 waves, 3 fires, 2 pumpkins on screen in every measured frame', scenes.length === ROUNDS && bad.length === 0, bad.map(r => [r.round, r.frames.find(s => !full(s))]));
     check(label + ': king room measured with darkness on', roundsP95.every(r => r.king.dark && r.king.state === 'paused'), roundsP95);
     gate('king room', k);
     await context.close();
