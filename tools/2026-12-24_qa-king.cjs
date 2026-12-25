@@ -1079,6 +1079,33 @@ async function lateDeathScene(browser, tag) {
   await context.close();
 }
 
+/** ผู้เล่นที่เหลือ 1 ขีดโดนคลื่นทุบพื้นจริง: คลื่นต้องหายจากจอตั้งแต่เฟรมแรกของท่าพลาด ไม่ค้างนิ่งบนพื้นจนเกิดใหม่ */
+async function fallScene(browser, tag) {
+  const { context, page, errors } = await openFight(browser, { id: 'bobo' });
+  await wakeCalm(page);
+  await place(page, await roomX(page, 22));
+  await page.evaluate(() => { Object.assign(CQ.debug.game.player, { hp: 1, invuln: 0 }); });
+  await setBoss(page, { act: 'windSlam', actT: 0.05 });
+  const s = await page.evaluate(() => {
+    const g = CQ.debug.game, r = CQ.debug.renderer, draw = r.drawWave;
+    let n = 0;
+    r.drawWave = function () { n++; return draw.apply(this, arguments); };
+    // จำนวนคลื่นที่เกมวาดในแต่ละเฟรม จนกว่าท่าพลาดจะเริ่ม (false) หรือจบ (true)
+    const play = falling => {
+      const drawn = [];
+      for (let i = 0; i < 300 && (g.deathAnim !== null) === falling; i++) { n = 0; window.__step(1); drawn.push(n); }
+      return drawn;
+    };
+    const alive = play(false), first = alive.pop();
+    return { deaths: g.deaths, before: alive.pop(), first: first, rest: play(true), back: g.deathAnim === null };
+  });
+  need('ตายตอนมีคลื่นบนพื้น', s.deaths === 1 && s.before > 0);
+  check(tag + 'no wave is drawn in the first frame of the fall', s.first === 0, { before: s.before, first: s.first });
+  check(tag + 'no wave is drawn until the hero is back', s.back && s.rest.length > 60 && s.rest.every(n => n === 0), { frames: s.rest.length, most: Math.max(...s.rest) });
+  check(tag + 'no console/page errors', errors.length === 0, errors);
+  await context.close();
+}
+
 /**
  * Bobo เริ่มชิดผนังขวาหลังบอสที่ตื่นแล้ว: เดินซ้ายเมื่อมีช่อง ลอดใต้ตอนบอสลอย หรือกระโดดข้ามตอนบอสยืน
  * ยอมเจ็บได้ แต่ต้องออกมาก่อนพลังหมด เล่นหลาย seed เพราะบอสเดินสุ่ม
@@ -1217,7 +1244,7 @@ async function fight(browser) {
   const scenes = [
     ['menu', menuScene], ['bobo', shieldScene, 'bobo'], ['mew', shieldScene, 'mew'], ['aclaire', shieldScene, 'aclaire'],
     ['damage', damageScene], ['summon', summonScene], ['reset', resetScene], ['late death', lateDeathScene],
-    ['behind', behindScene], ['pause', pauseScene], ['win normal', winScene, 'normal'], ['win timed', winScene, 'timed']
+    ['fall', fallScene], ['behind', behindScene], ['pause', pauseScene], ['win normal', winScene, 'normal'], ['win timed', winScene, 'timed']
   ];
   await runScenes(browser, scenes);
   const wake = (size, name, store) => ['wake ' + size.w + 'x' + size.h + name, wakeScene, { size, store }];

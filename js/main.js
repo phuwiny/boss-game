@@ -615,6 +615,7 @@
     g.flash = 1;
     g.shots.length = 0;
     g.fires.length = 0;
+    g.waves.length = 0;
     g.rocks.length = 0;
     Sound.sfx.die();
     burst(p.x + p.w / 2, p.y + p.h / 2, 10, ['#ff6a3d', '#ffd3ad', '#ffffff'], 160, 'circle');
@@ -635,7 +636,8 @@
     g.deathAnim = null;
     resetMotion();
     pendingJump = false;
-    // กระสุน/ลูกไฟถูกล้างแล้วใน kill() และระหว่างกำลังพลาดไม่มีอะไรเพิ่มเข้ามา (ลูกไฟฟักทองถูกทิ้ง บอสไม่ขยับ)
+    // kill() ล้างกระสุน ลูกไฟ คลื่น และหินไปแล้ว ระหว่างกำลังพลาดก็ไม่มีอะไรเพิ่ม (บอสไม่ขยับ ฟักทองยังขยับแต่ลูกไฟถูกทิ้ง)
+    // resetBossFight() ให้บอสที่ยังไม่แพ้กลับไปหลับพลังเต็ม และเอาฟักทองที่บอสเรียกออก
     resetBossFight();
     // บล็อกที่จะทึบแต่ทับผู้เล่น/ศัตรูอยู่ ค้างโปร่งไว้ก่อน (ใช้ชุดตัวเดียวกับตอนสลับสวิตช์)
     Switches.setState(g.lv, r.sw || 'purple', switchBodies());
