@@ -60,9 +60,15 @@ function startServer() {
   return new Promise(resolve => server.listen(PORT, '127.0.0.1', () => resolve(server)));
 }
 
+/** เปิดหน้าจนสคริปต์ทำงานครบ (เครื่องที่งานล้นมือ networkidle มาก่อนสคริปต์จบได้) */
+async function open(page, url) {
+  await page.goto(url, { waitUntil: 'networkidle' });
+  await page.waitForLoadState('load');
+}
+
 /** เปิดเกมใหม่ เลือกสเตจแล้วกดเริ่มโหมดปกติ */
 async function openStage(page, stage) {
-  await page.goto(URL_BASE, { waitUntil: 'networkidle' });
+  await open(page, URL_BASE);
   await page.locator('.stage-' + stage).click();
   await page.waitForTimeout(150);
   const desc = await page.locator('#desc-normal').textContent();
@@ -295,7 +301,7 @@ async function frozenPage(browser, base) {
   const errors = [];
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
-  await page.goto(ORIGIN + base + '?seed=qa-haunted', { waitUntil: 'networkidle' });
+  await open(page, ORIGIN + base + '?seed=qa-haunted');
   await page.evaluate(() => document.fonts.ready);
   return { context, page, errors };
 }
@@ -532,7 +538,7 @@ async function visual(browser) {
   const fallbackPage = await fallbackContext.newPage();
   const fallbackErrors = [];
   fallbackPage.on('pageerror', e => fallbackErrors.push(e.message));
-  await fallbackPage.goto(URL_BASE, { waitUntil: 'networkidle' });
+  await open(fallbackPage, URL_BASE);
   await startFrozen(fallbackPage, 'haunted');
   const before = await fallbackPage.evaluate(() => CQ.debug.game.player.x);
   await fallbackPage.keyboard.down('ArrowRight');
@@ -1016,35 +1022,42 @@ async function motion(browser) {
 // แล้วเรียก render เองทุก RAF (40 เฟรมอุ่นเครื่อง + 120 เฟรมวัด) สลับลำดับสเตจทุกรอบ เปิดหน้าใหม่ทุกครั้ง
 /**
  * ในหน้าเว็บ (เกมหยุดอยู่): จัดห้องบอสให้ของเต็มจอ = ราชาฟักทองมีโล่ คลื่น 2 ลูก ลูกไฟ 3 ลูก ฟักทองที่เรียกมา 2 ตัว
- * คืนจำนวนของที่อยู่ในจอจริง เพื่อยืนยันว่าวัดฉากที่ตั้งใจ
+ * ลูปเกมยังขยับกล้องตามผู้เล่นแม้หยุดเกม จึงวางผู้เล่นให้จุดที่กล้องตามคือกึ่งกลางบอส (กล้องจึงนิ่งตลอดการวัด)
+ * ระยะของแต่ละชิ้นคิดจากกรอบกล้องจริง: แนวตั้งเห็นราว 7 ช่อง และจอกว้างกล้องติดขอบขวาของด่านจนบอสไม่อยู่กลางจอ
+ * window.__kingSeen() นับของที่อยู่ในจอทั้งชิ้น
  */
 function kingScene() {
-  const CQ = window.CQ, g = CQ.debug.game, r = CQ.debug.renderer, T = CQ.PHYS.T;
+  const CQ = window.CQ, g = CQ.debug.game, r = CQ.debug.renderer;
   const k = CQ.PumpkinKing.makeKing(g.lv);
   Object.assign(k, { state: 'fight', shield: 'orange' });
   g.boss = k;
   const cx = k.x + k.w / 2, floor = k.y + k.h;
-  g.waves = [-1, 1].map(dir => ({ x: cx + dir * 70, y: floor, dir: dir, dist: 30, t: 0.2 }));
-  g.fires.length = 0;
-  [-40, -70, -100].forEach(dy => g.fires.push({ x: cx - 85, y: floor + dy, vx: -200, vy: 0, r: 8, kind: 'ghost', t: 0.2, life: 60 }));
-  g.enemies = g.enemies.filter(e => !e.summoned);
-  const minions = [-120, 80].map(dx => {
-    const e = CQ.Pumpkin.makePumpkin({ kind: 'phop', tx: 0, ty: 0 });
-    e.x = cx + dx - e.w / 2; e.y = floor - e.h; e.summoned = true;
-    g.enemies.push(e);
-    return e;
-  });
   const p = g.player;
-  p.x = cx - 4 * T; p.y = floor - p.h; p.vx = 120; p.vy = 0; p.onGround = true;
-  const cam = r.clampCam(cx - r.viewW / 2, floor - r.viewH * 0.62);
-  r.cam.x = cam.x; r.cam.y = cam.y;
+  p.face = 1; p.x = cx - 46 - p.w / 2; p.y = floor - p.h; p.vx = 120; p.vy = 0; p.onGround = true; // 46 = ระยะมองล่วงหน้าของกล้อง
+  g.shake = 0;
+  const focus = { x: p.x + p.w / 2, y: p.y + p.h / 2 };
+  r.updateCamera(focus, 1, 1, false); // ให้ระยะมองล่วงหน้าเข้าที่
+  r.updateCamera(focus, 1, 0, true);
+  r.render(g, 0); // ให้ r.cx เป็นกรอบกล้องของจุดที่เพิ่งตั้ง
+  const left = Math.max(r.cx + 22, cx - 120), right = Math.min(r.cx + r.viewW - 22, cx + 120);
+  g.waves = [-1, 1].map(dir => ({ x: dir < 0 ? left + 24 : right - 24, y: floor, dir: dir, dist: 30, t: 0.2 }));
+  g.fires.length = 0;
+  [-40, -70, -100].forEach(dy => g.fires.push({ x: left + 18, y: floor + dy, vx: -200, vy: 0, r: 8, kind: 'ghost', t: 0.2, life: 60 }));
+  g.enemies = g.enemies.filter(e => !e.summoned);
+  [left, right].forEach(x => {
+    const e = CQ.Pumpkin.makePumpkin({ kind: 'phop', tx: 0, ty: 0 });
+    e.x = x - e.w / 2; e.y = floor - e.h; e.summoned = true;
+    g.enemies.push(e);
+  });
   r.render(g, 0);
-  const seen = o => o.x >= r.cx && o.x <= r.cx + r.viewW && o.y >= r.cy && o.y <= r.cy + r.viewH;
-  return {
-    shield: g.boss.shield, king: seen({ x: cx, y: floor - k.h / 2 }),
-    waves: g.waves.filter(seen).length, fires: g.fires.filter(seen).length,
-    minions: minions.filter(e => seen({ x: e.x + e.w / 2, y: e.y + e.h / 2 })).length
-  };
+  const seen = b => b.x >= r.cx && b.x + b.w <= r.cx + r.viewW && b.y >= r.cy && b.y + b.h <= r.cy + r.viewH;
+  window.__kingSeen = () => ({
+    shield: g.boss.shield, king: seen(g.boss),
+    waves: g.waves.filter(w => seen(CQ.PumpkinKing.waveBox(w))).length,
+    fires: g.fires.filter(f => seen({ x: f.x - f.r, y: f.y - f.r, w: 2 * f.r, h: 2 * f.r })).length,
+    minions: g.enemies.filter(e => e.summoned && seen(e)).length,
+    viewW: Math.round(r.viewW)
+  });
 }
 
 async function perf(browser) {
@@ -1071,7 +1084,7 @@ async function perf(browser) {
         await page.evaluate(() => { CQ.debug.game && document.getElementById('btn-pause') && document.getElementById('btn-pause').click(); });
         await page.waitForFunction(() => CQ.debug.state === 'paused', null, { timeout: 2000 }).catch(() => {});
         if (st === 'king') {
-          scenes.push(await page.evaluate(kingScene));
+          await page.evaluate(kingScene);
           if (round === 0 && process.env.QA_OUT) {
             fs.mkdirSync(SHOTS, { recursive: true });
             await page.evaluate(() => { document.getElementById('screen-pause').hidden = true; });
@@ -1079,14 +1092,14 @@ async function perf(browser) {
             await page.evaluate(() => { document.getElementById('screen-pause').hidden = false; });
           }
         }
-        const m = await page.evaluate(async busy => {
+        const m = await page.evaluate(async ([busy, king]) => {
           const g = CQ.debug.game, r = CQ.debug.renderer, render0 = r.render;
           const render = busy && g.stage.dark ? function () { const t = performance.now() + busy; while (performance.now() < t); return render0.apply(this, arguments); } : render0;
           r.render = () => {};
           // ซ่อนหน้าหยุดเกม (backdrop-filter blur ทับ canvas แพงกว่างานวาดหลายเท่า กลบความต่างระหว่างสเตจ)
           const pauseScreen = document.getElementById('screen-pause');
           pauseScreen.hidden = true;
-          const intervals = [], sub = [];
+          const intervals = [], sub = [], seen = [];
           let prev;
           try {
             g.player.onGround = true; g.player.vx = 120;
@@ -1097,10 +1110,12 @@ async function perf(browser) {
               const t = performance.now();
               render.call(r, g, i / 60);
               if (i >= 40) sub.push(performance.now() - t);
+              if (i >= 40 && king) seen.push(window.__kingSeen()); // นับนอกช่วงจับเวลา render
             }
           } finally { r.render = render0; pauseScreen.hidden = false; }
-          return { intervals, sub, dark: !!g.stage.dark, state: CQ.debug.state };
-        }, BUSY);
+          return { intervals, sub, seen, dark: !!g.stage.dark, state: CQ.debug.state };
+        }, [BUSY, st === 'king']);
+        if (st === 'king') scenes.push({ round: round, frames: m.seen });
         pool[st].frame.push(...m.intervals); pool[st].sub.push(...m.sub);
         row[st] = { p95: p95(m.intervals), sub95: p95(m.sub), dark: m.dark, state: m.state };
       }
@@ -1114,7 +1129,10 @@ async function perf(browser) {
     check(label + ': RAF p95 haunted <= 1.2 × castle', h <= 1.2 * c, { haunted: h, castle: c, ratio: +(h / c).toFixed(3) });
     const k = p95(pool.king.frame), ks = p95(pool.king.sub);
     console.log('      ' + label + ' pooled RAF p95 king room ' + k.toFixed(2) + ' ms / castle ' + c.toFixed(2) + ' ms (ratio ' + (k / c).toFixed(3) + '); render() p95 king room ' + ks.toFixed(2) + ' ms');
-    check(label + ': king room scene has shield, 2 waves, 3 fires, 2 pumpkins on screen', scenes.length === ROUNDS && scenes.every(s => s.shield && s.king && s.waves === 2 && s.fires === 3 && s.minions === 2), scenes[0]);
+    const full = s => s.shield && s.king && s.waves === 2 && s.fires === 3 && s.minions === 2;
+    const bad = scenes.filter(r => r.frames.length !== 120 || !r.frames.every(full));
+    console.log('      ' + label + ' king scene: view ' + scenes[0].frames[0].viewW + ' px wide, ' + scenes.reduce((n, r) => n + r.frames.filter(full).length, 0) + ' of ' + ROUNDS * 120 + ' measured frames with every item on screen');
+    check(label + ': king room scene has shield, 2 waves, 3 fires, 2 pumpkins on screen in every measured frame', scenes.length === ROUNDS && bad.length === 0, bad.map(r => [r.round, r.frames.find(s => !full(s))]));
     check(label + ': king room measured with darkness on', roundsP95.every(r => r.king.dark && r.king.state === 'paused'), roundsP95);
     check(label + ': RAF p95 king room <= 1.2 × castle', k <= 1.2 * c, { king: k, castle: c, ratio: +(k / c).toFixed(3) });
     await context.close();

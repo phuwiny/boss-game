@@ -442,6 +442,7 @@ t('พักสั้นลงตอนโกรธ', function () {
 
 t('ทุบพื้น', function () {
   const s = awake();
+  s.ctx.p.x = 0; // ไกลเกินเขต: จุดลงต้องถูกจำกัดไว้ในเขตจริง
   s.k.count = 2;
   s.k.rest = 0;
   until(s, 'wind', 1);

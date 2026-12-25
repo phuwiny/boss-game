@@ -380,6 +380,16 @@ async function visualAt(browser, size, mode) {
       const mean = v => v.reduce((s, n) => s + n, 0) / v.length;
       check(tag + ' darkness is cut around the ' + name, alpha[0].every(v => v <= 60) && mean(alpha[1]) - mean(alpha[0]) >= 50, { lit: alpha[0], unlit: alpha[1] });
     }
+    // ความแรงของแสงที่กึ่งกลางต้องเท่ากับฟักทองยิงไฟตอนพัก (รัศมีต่างกันได้ ความแรงต้องเท่ากัน)
+    const centre = async o => {
+      const a = await posed({ boss: null, focus: P, pumpkins: [Object.assign({ dx: P }, o)] });
+      return page.evaluate(([x, floor]) => {
+        const r = CQ.debug.renderer, k = 0.5, ox = Math.floor(r.cx * k) / k, oy = Math.floor(r.cy * k) / k;
+        return r.darkCv.getContext('2d').getImageData(Math.floor((x - ox) * k), Math.floor((floor - 12 - oy) * k), 1, 1).data[3];
+      }, [a.home.x + P, a.home.floor]);
+    };
+    const minionA = await centre({ summoned: true }), restingA = await centre({ kind: 'pfire', windT: 0 });
+    check(tag + ' a summoned pumpkin light is as strong as a resting fire pumpkin', minionA === restingA, { summoned: minionA, pfire: restingA });
     // ฟักทองกระโดดทั่วไป (ห้อง 1–6) และตัวที่บอสเรียกซึ่งแตกจนภาพหายแล้ว: ชั้นความมืดเหมือนไม่มีฟักทองทุกพิกเซล
     const layer = async pumpkins => {
       await posed({ boss: null, focus: P, pumpkins });
@@ -412,7 +422,7 @@ function topOfHop() {
   const pad = 4; // ขอบกรอบรอบแผนที่ใน drawMinimap
   const y = part => (k.y + k.h + part.top - r.cy) * r.scale;
   let best = null;
-  while (k.act === 'air') {
+  for (let i = 0; k.act === 'air' && i < 120; i++) { // บอสที่ไม่ยอมลงพื้นต้อง FAIL ไม่ใช่ค้างทั้งรอบ
     const king = A.look('king', k, window.__clock);
     if (!best || y(king) < best.king) {
       best = {
@@ -422,7 +432,7 @@ function topOfHop() {
     }
     window.__step(1);
   }
-  return Object.assign({ panel: m.y + m.h + pad }, best);
+  return Object.assign({ panel: m.y + m.h + pad, landed: k.act !== 'air' }, best);
 }
 
 /** บอสทุบพื้นจริงบนจอเตี้ย ผู้เล่นยืนบนพื้นตรงที่บอสกระโดดผ่านใต้แผนที่ย่อ */
@@ -435,7 +445,7 @@ async function hopAt(browser, size) {
     await setBoss(page, { count: 2, rest: 0 });
     need('บอสกระโดด', await until(page, g => g.boss.act === 'air', 60));
     const t = await page.evaluate(topOfHop);
-    check(tag + 'the king really hops, drawn from the air cell, under the minimap', t.cell === 8 && t.score >= 0.99 && t.lift > 28 && t.under && t.shake === 0 && (await read(page)).onGround, t);
+    check(tag + 'the king really hops, drawn from the air cell, under the minimap', t.landed && t.cell === 8 && t.score >= 0.99 && t.lift > 28 && t.under && t.shake === 0 && (await read(page)).onGround, t);
     check(tag + 'the vine tip stays below the minimap panel at the top of the hop', t.king >= t.panel, t);
     if (size.ring) check(tag + 'the shield ring stays below it too', t.shield >= t.panel, t);
     console.log('      [hop] ' + tag + 'gap under the panel: vine tip ' + (t.king - t.panel).toFixed(1) + ' px, shield ' + (t.shield - t.panel).toFixed(1) + ' px');
@@ -445,10 +455,110 @@ async function hopAt(browser, size) {
   }
 }
 
+/** ข้อความของทุก toast( ใน js/main.js เป็นนิพจน์ต้นฉบับ พร้อมตาราง ITEM_INFO และ stageLabel ที่นิพจน์เหล่านั้นใช้ */
+function toastSources() {
+  const src = fs.readFileSync(path.join(root, 'js', 'main.js'), 'utf8');
+  const exprs = [];
+  const re = /(function\s+)?\btoast\(/g;
+  for (let m; (m = re.exec(src));) {
+    if (m[1]) continue;
+    let i = re.lastIndex, depth = 1, quote = null;
+    for (; depth; i++) {
+      const c = src[i];
+      if (quote) { if (c === '\\') i++; else if (c === quote) quote = null; }
+      else if (c === "'" || c === '"' || c === '`') quote = c;
+      else if (c === '(') depth++;
+      else if (c === ')') depth--;
+    }
+    exprs.push(src.slice(re.lastIndex, i - 1));
+  }
+  const items = src.match(/const ITEM_INFO = \{[\s\S]*?\n  \};/)[0];
+  const label = src.match(/function stageLabel\(stage\) \{[\s\S]*?\n  \}/)[0];
+  return { exprs, items, label };
+}
+
+/** ในหน้าเว็บ: ประเมินทุกนิพจน์กับค่าที่ยาวที่สุดที่เกมใช้ได้ (ตัวแปรที่ไม่รู้จัก = โยน error ให้เทสต์ FAIL) */
+function allMessages(s) {
+  const out = new Set();
+  const fns = s.exprs.map(e => new Function('g', 'p', 'P', 'n', 'left', 'info', 'stageLabel', 'ITEM_INFO', 'return (' + e + ');'));
+  const stageLabel = new Function(s.label + '; return stageLabel;')();
+  const items = new Function(s.items + ' return ITEM_INFO;')();
+  for (const stage of CQ.STAGES) for (const char of CQ.CHARACTERS) for (const mode of ['normal', 'timed']) for (const info of Object.values(items)) {
+    const g = { stage, char, mode, collected: 80, goal: 80 };
+    for (const fn of fns) out.add(fn(g, { hp: 5, hpMax: 5 }, CQ.PHYS, 5, 40, info, stageLabel, items));
+  }
+  return [...out];
+}
+
+/** ในหน้าเว็บ: ใส่ข้อความลง #toast จริง แล้ววัดว่าอยู่ในจอไหม กี่บรรทัด และบรรทัดสุดท้ายเหลือกี่คำ */
+function measureToast(msg) {
+  const el = document.getElementById('toast');
+  el.style.transition = 'none';
+  el.textContent = msg;
+  el.classList.add('show');
+  const box = el.getBoundingClientRect(), range = document.createRange(), lines = [];
+  for (let i = 0; i < msg.length; i++) {
+    range.setStart(el.firstChild, i); range.setEnd(el.firstChild, i + 1);
+    const r = range.getClientRects()[0];
+    if (!r || !r.width) continue;
+    const mid = r.top + r.height / 2;
+    if (!lines.some(l => Math.abs(l.mid - mid) < 10)) lines.push({ mid, from: i });
+  }
+  const last = msg.slice(lines[lines.length - 1].from);
+  const words = [...new Intl.Segmenter('th', { granularity: 'word' }).segment(last)].filter(w => w.isWordLike).length;
+  return {
+    msg, lines: lines.length, last, words,
+    inside: box.left >= 0 && box.top >= 0 && box.right <= window.innerWidth && box.bottom <= window.innerHeight && el.scrollWidth <= el.clientWidth
+  };
+}
+
+/** ข้อความสั้นกลางจอ: อยู่ในจอทุกข้อความ และข้อความตอนบอสตื่นบนมือถือแนวตั้งไม่ตกบรรทัดแบบเหลือคำเดียว */
+async function toasts(browser) {
+  const WAKE_SIZES = ['360x640', '390x844'];
+  const src = toastSources();
+  for (const [w, h] of [[320, 568], [360, 640], [390, 844], [844, 390]]) {
+    const size = w + 'x' + h, tag = 'toast ' + size;
+    const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+    await context.addInitScript(freezeClock);
+    const page = await context.newPage();
+    const errors = watchErrors(page);
+    await openPage(page, '?seed=qa-king');
+    await page.evaluate(() => document.fonts.ready);
+    // วัดในหน้าเกมจริง (หน้าแรกทับข้อความ)
+    await page.locator('.stage-haunted').click();
+    await page.evaluate(() => window.__step(2));
+    await page.locator('#btn-normal').click();
+    await page.evaluate(() => window.__step(30));
+    const msgs = await page.evaluate(allMessages, src);
+    check(tag + ' collected the messages from js/main.js', src.exprs.length >= 20 && msgs.includes(MSG.wake), { calls: src.exprs.length, messages: msgs.length });
+    for (const fallback of [false, true]) {
+      // รอบสอง = เบราว์เซอร์ที่ไม่รู้จัก text-wrap: balance
+      if (fallback) await page.addStyleTag({ content: '#toast { text-wrap: wrap !important; }' });
+      const how = fallback ? ' without balance' : '';
+      const got = [];
+      for (const msg of msgs) got.push(await page.evaluate(measureToast, msg));
+      const out = got.filter(t => !t.inside);
+      check(tag + how + ' every message stays inside the screen', out.length === 0, out.slice(0, 3));
+      if (WAKE_SIZES.includes(size)) {
+        const wake = got.find(t => t.msg === MSG.wake);
+        check(tag + how + ' wake message takes at most two lines', wake.lines <= 2, wake);
+        if (!fallback) check(tag + ' wake message never leaves the last word alone', wake.lines === 1 || wake.words >= 2, wake);
+      }
+      if (!fallback) {
+        await page.evaluate(measureToast, MSG.wake);
+        await page.screenshot({ path: path.join(SHOTS, 'toast-wake-' + size + '.png') });
+      }
+    }
+    check(tag + ' no console/page errors', errors.length === 0, errors);
+    await context.close();
+  }
+}
+
 async function visual(browser) {
   fs.mkdirSync(SHOTS, { recursive: true });
   for (const size of SIZES) await Promise.all(['sheets', 'fallback'].map(mode => visualAt(browser, size, mode)));
   await Promise.all(HOP_SIZES.map(size => hopAt(browser, size)));
+  await toasts(browser);
   console.log('screenshots: ' + SHOTS);
 }
 
