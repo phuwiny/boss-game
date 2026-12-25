@@ -92,6 +92,12 @@
       tone(988, 0.08, { vol: 0.11 });
       tone(1319, 0.3, { vol: 0.11, delay: 0.075 });
     },
+    secret: function () {
+      [784, 1175, 1568].forEach(function (f, i) { tone(f, 0.16, { type: 'triangle', vol: 0.22, delay: i * 0.06 }); });
+    },
+    secretPath: function () {
+      [659, 880, 1109, 1319].forEach(function (f, i) { tone(f, 0.35, { type: 'sine', vol: 0.16, delay: i * 0.11 }); });
+    },
     stomp: function () {
       tone(260, 0.14, { type: 'triangle', vol: 0.35, slide: 70 });
       noise(0.08, 0.18, 1400);

@@ -1302,6 +1302,7 @@
     this.drawSprings(g, time);
     for (let i = 0; i < g.checkpoints.length; i++) this.drawCheckpoint(g.checkpoints[i], time);
     for (let i = 0; i < g.coins.length; i++) if (!g.coins[i].taken) this.drawCoin(g.coins[i], time);
+    if (g.secrets) this.drawSecrets(g.secrets, time);
     for (let i = 0; i < g.items.length; i++) if (!g.items[i].taken) this.drawItem(g.items[i], time);
     for (let i = 0; i < g.lv.platforms.length; i++) this.drawPlatform(g.lv.platforms[i]);
     for (let i = 0; i < g.enemies.length; i++) this.drawEnemy(g.enemies[i], time);
@@ -1481,6 +1482,69 @@
       ctx.closePath();
       ctx.fill();
     }
+  };
+
+  /** วาดภาพพิกเซล (1 จุดต่อ 2px ของฉาก) ลง c ขนาด w x h โดยไม่มีรอยต่อระหว่างจุด colorAt คืนสีหรือ null */
+  function drawPixels(c, w, h, colorAt) {
+    const art = makeCanvas(w / 2, h / 2), a = art.getContext('2d');
+    for (let y = 0; y < h / 2; y++) {
+      for (let x = 0; x < w / 2; x++) {
+        const col = colorAt(x, y);
+        if (col) { a.fillStyle = col; a.fillRect(x, y, 1, 1); }
+      }
+    }
+    c.imageSmoothingEnabled = false;
+    c.drawImage(art, 0, 0, w, h);
+  }
+
+  const CLOUD_TOP = 10, CLOUD_H = 36; // แนวยืนอยู่ต่ำกว่าขอบบนของภาพ 10px ปุยเมฆจึงโผล่พ้นเท้าเล็กน้อย
+
+  /** เมฆที่เหยียบได้: ปุยกลมซ้อนกัน ก้นเรียบ วาดบนตาราง 2px ให้เข้ากับฉาก กว้าง w px */
+  function drawCloudStep(c, w) {
+    const puffs = [[11, 22, 11], [w - 11, 22, 11]];
+    const n = Math.max(2, Math.round((w - 36) / 24));
+    for (let i = 0; i < n; i++) puffs.push([22 + (w - 44) * (i / (n - 1)), i % 2 ? 17 : 15, i % 2 ? 13 : 15]);
+    const inside = function (x, y) {
+      if (y >= CLOUD_H - 4) return false;
+      if (y >= 18 && x >= 8 && x < w - 8) return true;
+      return puffs.some(function (p) { return (x - p[0]) * (x - p[0]) + (y - p[1]) * (y - p[1]) <= p[2] * p[2]; });
+    };
+    drawPixels(c, w, CLOUD_H, function (cx, cy) {
+      const x = cx * 2 + 1, y = cy * 2 + 1;
+      if (!inside(x, y)) return null;
+      const edge = !inside(x, y + 2) || !inside(x - 2, y) || !inside(x + 2, y) || !inside(x, y - 2);
+      if (edge) return y > 22 ? '#8fb4d6' : '#c3daee';
+      return y > 26 ? '#cfe2f3' : y > 20 ? '#e9f3fb' : '#ffffff';
+    });
+  }
+
+  /** เหรียญลับสีม่วง ลายดาว (พิกเซล 2px) */
+  function drawSecretCoin(c) {
+    const COL = { k: '#3a1f73', y: '#a874ff', L: '#f4eaff', Y: '#6b3fc4' };
+    const rows = ['...kkkkk...', '..kLyyyyk..', '.kLyyyyyyk.', 'kLyyyLyyyYk', 'kyyyLLLyyYk', 'kyyLLLLLyYk', 'kyyyLLLyyYk', 'kyyyyLyyyYk', '.kyyyyyyYk.', '..kyYYYYk..', '...kkkkk...'];
+    drawPixels(c, 22, 22, function (x, y) { return COL[rows[y][x]]; });
+  }
+
+  /** เหรียญลับและทางเมฆ วาดเฉพาะที่ปรากฏแล้ว (ความชัดคิดใน js/secrets.js) */
+  Renderer.prototype.drawSecrets = function (s, time) {
+    const ctx = this.ctx, x0 = this.cx - 40, x1 = this.cx + this.viewW + 40;
+    ctx.save();
+    if (s.skyVis > 0) {
+      ctx.globalAlpha = s.skyVis;
+      for (let i = 0; i < s.clouds.length; i++) {
+        const cl = s.clouds[i], x = cl.tx0 * T, w = (cl.tx1 - cl.tx0 + 1) * T;
+        if (x + w < x0 || x > x1) continue;
+        ctx.drawImage(this.sprite('cloud-step-' + w, w, CLOUD_H, function (c) { drawCloudStep(c, w); }), x, cl.ty * T - CLOUD_TOP, w, CLOUD_H);
+      }
+    }
+    for (let i = 0; i < s.coins.length; i++) {
+      const c = s.coins[i], a = c.taken ? 0 : CQ.Secrets.alpha(s, c);
+      if (a <= 0 || c.x < x0 || c.x > x1) continue;
+      const w = 22 * Math.max(0.14, Math.abs(Math.cos(time * 3.4 + c.phase)));
+      ctx.globalAlpha = a;
+      ctx.drawImage(this.sprite('secret-coin', 22, 22, drawSecretCoin), c.x - w / 2, c.y - 11 + Math.sin(time * 3 + c.phase) * 2.2, w, 22);
+    }
+    ctx.restore();
   };
 
   Renderer.prototype.drawCoin = function (c, time) {

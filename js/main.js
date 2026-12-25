@@ -14,6 +14,7 @@
   const Boss = CQ.Boss;
   const Pumpkin = CQ.Pumpkin;
   const Switches = CQ.Switches;
+  const Secrets = CQ.Secrets;
   const CHAR_KEY = 'coinquest.char';  // ตัวละครที่เลือกไว้
   const MODE_KEY = 'coinquest.mode';  // โหมดที่เล่นล่าสุด
   const STAGE_KEY = 'coinquest.stage'; // สเตจที่เลือกไว้
@@ -79,6 +80,7 @@
     winBestAll: $('win-best-all'),
     winBest: $('win-best'),
     winNew: $('win-new'),
+    winSecret: $('win-secret'),
     btnSound: $('btn-sound'),
     btnMusic: $('btn-music'),
     btnFullscreen: $('btn-fullscreen')
@@ -172,6 +174,7 @@
       collected: 0,
       total: coins.length,
       goal: coins.length, // ทุกโหมด: เก็บครบทุกเหรียญในฉาก = จบ
+      secrets: Secrets.make(lv), // เหรียญลับ (null = สเตจไม่มี) ไม่นับรวมใน total/goal
       limit: timed ? Spawn.TIMED_TIME : 0, // โหมดจับเวลา: เวลาที่มี (วินาที) / 0 = ไม่จำกัด
       time: 0,
       deaths: 0,
@@ -325,6 +328,9 @@
     if (p.dead) { kill(); return; }
     updatePowers(p, dt);
 
+    // ก่อนเหรียญปกติ: เหรียญสุดท้ายจบด่านทันที เหรียญลับที่แตะพร้อมกันต้องได้นับด้วย
+    if (g.secrets) stepSecrets(p, dt);
+
     const R = P.COIN_R;
     for (let i = 0; i < g.coins.length; i++) {
       const c = g.coins[i];
@@ -447,6 +453,22 @@
       if (g.collected % 10 === 0) toast(g.collected + ' เหรียญแล้ว!');
     } else if (left === 1) toast('อีกเหรียญเดียวก็ครบแล้ว!');
     else if (left === Math.floor(g.goal / 2)) toast('ครึ่งทางแล้ว! เหลืออีก ' + left + ' เหรียญ');
+  }
+
+  // ── เหรียญลับ (js/secrets.js) ─────────────────────────────────────
+  const SECRET_PLACE = { pit: 'ในหลุม', sky: 'บนฟ้า' };
+
+  function stepSecrets(p, dt) {
+    const r = Secrets.step(g.secrets, p, dt);
+    if (r.found) Sound.sfx.secretPath();
+    r.picked.forEach(function (e) {
+      const c = e.coin;
+      Sound.sfx.secret();
+      burst(c.x, c.y, 14, ['#b07cff', '#e2ccff', '#ffffff'], 170, 'star');
+      spawn({ kind: 'text', text: 'เหรียญลับ!', x: c.x, y: c.y - 14, vx: 0, vy: -45, g: 0, color: '#e2ccff', life: 1 });
+      g.secrets.bumpT = clock;
+      if (e.zoneDone === e.zoneTotal) toast('เหรียญลับ' + SECRET_PLACE[c.zone] + 'ครบ ' + e.zoneDone + '/' + e.zoneTotal + '!');
+    });
   }
 
   // ── ไอเทม ────────────────────────────────────────────────────
@@ -1245,6 +1267,8 @@
       ui.winLabel.textContent = 'เวลา';
     }
     ui.winTime.textContent = fmtRecord(mode, result);
+    ui.winSecret.hidden = !g.secrets;
+    if (g.secrets) ui.winSecret.textContent = 'เหรียญลับ ' + g.secrets.collected + '/' + g.secrets.total;
     if (g.seedInfo.custom) {
       // ด่านพิเศษ (?seed=) ไม่บันทึกสถิติ
       ui.winBest.textContent = '-';
