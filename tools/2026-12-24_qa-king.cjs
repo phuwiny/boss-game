@@ -293,7 +293,7 @@ async function visualAt(browser, size, mode) {
     check(tag + ' no castle throne in the king room', await page.evaluate(() => !CQ.debug.renderer.decor.some(d => d.k === 'throne')));
     check(tag + ' renderer has drawKing / drawKingShield / drawWave', await page.evaluate(() => ['drawKing', 'drawKingShield', 'drawWave'].every(n => typeof CQ.debug.renderer[n] === 'function')));
 
-    // ── ท่าต่าง ๆ: เทียบกรอบรอบตัวบอส (พิกัดตามตัว จึงไม่นับแค่ตำแหน่งที่ขยับ) ──
+    // ── ท่าต่าง ๆ: วาดทุกท่าที่จุดเดียวกัน ตัดกรอบเดิมรอบตัวบอส (พิกัดโลกคงที่) แล้วเทียบกันทุกคู่ ──
     const crops = {};
     for (const [name, spec] of Object.entries(POSES)) {
       // เทียบที่ตำแหน่งเดียวกันบนฉากหลังเดียวกัน (ไม่ยก) ไม่งั้นฉากหลังที่ต่างกันทำให้ผ่านเอง
