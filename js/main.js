@@ -1534,10 +1534,14 @@
     renderer.layoutHud({ P: P, x: A.left, y: A.top, right: B.left, vw: vw, timed: !!g.limit });
   }
 
-  /** ความสูงที่ปุ่มควบคุมบนมือถือกินจากขอบล่างของ canvas (CSS px) */
+  /**
+   * ความสูงที่ปุ่มเดินและปุ่มกระโดดกินจากขอบล่างของ canvas (CSS px) ใช้คำนวณการซูม
+   * ไม่นับปุ่มยิง: มือถือแนวตั้งวางปุ่มยิงซ้อนอยู่เหนือปุ่มกระโดด ถ้านับด้วยภาพจะซูมเข้าอีกครึ่งเท่า
+   * จนราชาฟักทองตื่นนอกจอ และมุมมองจะต่างกันตามสเตจที่เลือกค้างอยู่ตอนเปิดหน้าเว็บหรือหมุนจอ
+   */
   function touchInset(r) {
     let top = r.bottom;
-    document.querySelectorAll('#touch .pad').forEach(function (el) {
+    document.querySelectorAll('#touch .pad-left, #touch .tbtn-jump').forEach(function (el) {
       const b = el.getBoundingClientRect();
       if (b.height > 0) top = Math.min(top, b.top);
     });

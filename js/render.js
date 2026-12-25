@@ -228,7 +228,7 @@
   }
 
   /**
-   * opts = { touch: จอสัมผัส, bottomInset: ความสูงของปุ่มควบคุมจากขอบล่างจอ (CSS px) }
+   * opts = { touch: จอสัมผัส, bottomInset: ความสูงของปุ่มเดินและปุ่มกระโดดจากขอบล่างจอ (CSS px) }
    */
   Renderer.prototype.resize = function (cssW, cssH, dpr, opts) {
     opts = opts || {};
@@ -243,7 +243,7 @@
       // มือถือแนวนอนจอเตี้ย (เช่นมีแถบเบราว์เซอร์) สูตรข้างบนจะได้ k = 1 ภาพซูมออกจนกว้างเกิน
       // จึงยอมเห็นด่านเตี้ยลงเพื่อให้ตัวละครใหญ่พอเล่นด้วยนิ้วได้
       while (cssH * px / k > TOUCH_MAX_VIEW_H && cssH * px / (k + 1) >= TOUCH_MIN_VIEW_H && cssW * px / (k + 1) >= MIN_VIEW_W * 0.78) k++;
-      // ปุ่มควบคุมต้องบังแค่ชั้นดินใต้พื้น ไม่บังพื้นที่ตัวละครยืน (เผื่อขอบ 8px)
+      // ปุ่มเดินและปุ่มกระโดดต้องบังแค่ชั้นดินใต้พื้น ไม่บังพื้นที่ตัวละครยืน (เผื่อขอบ 8px)
       const dirt = (CQ.LEVEL_ROWS - GROUND_ROW) * T - 8;
       if (opts.bottomInset > 0) k = Math.max(k, Math.ceil(opts.bottomInset * px / dirt));
     }

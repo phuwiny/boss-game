@@ -8,6 +8,7 @@
  *           ฐานตัว การกลับด้าน และการใช้ภาพสำรองแยกไฟล์ รวมทั้งไฟล์ที่มาหรือพังกลางไฟต์
  *   fight:  เล่นห้องบอสผ่าน main.js จริงด้วยคีย์บอร์ด/คลิกจริง (วาง state เฉพาะตอนจัดฉาก)
  *           รวมการเดินจากเช็กพอยต์ที่ 360×640, 390×844, 844×390, 1366×768 ว่าเห็นบอสตอนบอสตื่น
+ *           มือถือแนวตั้งเดินอีกรอบแบบหน้าเว็บจำสเตจ 4 ไว้จากครั้งก่อน และตรวจว่าการซูมเท่ากันทุกทางที่เข้าสเตจ
  *   music:  เพลงของสเตจ 4 ผ่าน main.js จริง ใช้ AudioContext จำลองที่เดินเวลาเอง จึงรู้ได้จากโน้ตที่ถูกสั่งจริง
  *           ว่าเล่นเพลงไหน ตำแหน่งไหน จังหวะเท่าไร (ไม่ได้ฟังเสียง)
  *   QA_PORT (ค่าเริ่มต้น 8021) / QA_OUT=<โฟลเดอร์ screenshot> / QA_DPR (ค่าเริ่มต้น 1)
@@ -579,9 +580,13 @@ function seedRandom(seed) {
   Math.random = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
 }
 
+/** store ของเบราว์เซอร์ที่ครั้งก่อนจบไว้ที่สเตจ id: หน้าแรกเปิดมาโดยเลือกสเตจนั้นอยู่แล้ว */
+const remembered = id => ({ 'coinquest.stage': id });
+
 /**
- * เปิดหน้าแรกแล้วเลือกสเตจ 4: o = { id: ตัวละคร, store: localStorage ที่ใส่ไว้ก่อน, custom: ใช้ ?seed= (ไม่บันทึกสถิติ),
- *   size: { w, h, touch, dpr } (ค่าเริ่มต้น 1366×768), blocked: ชีตที่โหลดไม่ได้, route(context): ตั้ง route เพิ่มเอง }
+ * เปิดหน้าแรกแล้วเลือกสเตจ: o = { id: ตัวละคร, stage: id ของสเตจ (ค่าเริ่มต้น haunted = สเตจ 4), store: localStorage ที่ใส่ไว้ก่อน,
+ *   custom: ใช้ ?seed= (ไม่บันทึกสถิติ), size: { w, h, touch, dpr } (ค่าเริ่มต้น 1366×768), blocked: ชีตที่โหลดไม่ได้,
+ *   route(context): ตั้ง route เพิ่มเอง }
  */
 async function openMenu(browser, o) {
   const size = o.size || { w: 1366, h: 768 };
@@ -595,6 +600,8 @@ async function openMenu(browser, o) {
   const page = await context.newPage();
   const errors = watchErrors(page, o.blocked, true);
   await openPage(page, o.custom === false ? '' : '?seed=qa-king');
+  const last = o.store && o.store['coinquest.stage'];
+  if (last) need('หน้าแรกเปิดมาที่สเตจที่จำไว้ (' + last + ')', await page.evaluate(() => CQ.debug.stageId) === last);
   // จดเสียงและข้อความที่เกมเรียกจริง
   await page.evaluate(() => {
     window.__sfx = []; window.__toasts = [];
@@ -602,7 +609,7 @@ async function openMenu(browser, o) {
     Object.keys(sfx).forEach(k => { const f = sfx[k]; sfx[k] = function () { window.__sfx.push(k); return f.apply(this, arguments); }; });
     new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => window.__toasts.push(n.textContent)))).observe(document.getElementById('toast'), { childList: true });
   });
-  await page.locator('.stage-haunted').click();
+  await page.locator('.stage-' + (o.stage || 'haunted')).click();
   await step(page, 2);
   return { context, page, errors };
 }
@@ -819,11 +826,11 @@ async function shieldScene(browser, tag, id) {
   await context.close();
 }
 
-/** เดินจากเช็กพอยต์ห้อง 7 ด้วยปุ่มจริง: เฟรมที่บอสตื่นต้องเห็นตัวบอสอย่างน้อยครึ่งตัว */
-async function wakeScene(browser, tag, size) {
+/** เดินจากเช็กพอยต์ห้อง 7 ด้วยปุ่มจริง: เฟรมที่บอสตื่นต้องเห็นตัวบอสอย่างน้อยครึ่งตัว (store = สิ่งที่เบราว์เซอร์จำไว้จากครั้งก่อน) */
+async function wakeScene(browser, tag, { size, store }) {
   const seen = {};
   for (const id of ['bobo', 'mew', 'aclaire']) {
-    const { context, page, errors } = await openFight(browser, { id, size });
+    const { context, page, errors } = await openFight(browser, { id, size, store });
     await place(page, await page.evaluate(() => { const c = CQ.debug.game.lv.checkpoints; return (c[c.length - 1].tx + 0.5) * CQ.PHYS.T; }));
     await step(page, 120); // กล้องตามมาถึงเช็กพอยต์
     need('บอสหลับอยู่', (await read(page)).boss.state === 'sleep');
@@ -838,6 +845,43 @@ async function wakeScene(browser, tag, size) {
     await context.close();
   }
   console.log('      ' + tag + 'part of the king on screen when he wakes: ' + Object.entries(seen).map(([id, v]) => id + ' ' + Math.round(v * 100) + '%').join(', '));
+}
+
+/** หมุนจอ แล้วรอจนเกมวัดจอเสร็จทั้งสองครั้ง (ตอน resize และ 200 ms หลัง orientationchange) */
+async function turn(page, w, h) {
+  await page.setViewportSize({ width: w, height: h });
+  await page.waitForFunction(w => CQ.debug.renderer.canvas.width === w * CQ.debug.renderer.dpr, w, { polling: 50 });
+  await page.waitForTimeout(300);
+  await step(page, 2);
+}
+
+/** มือถือแนวตั้ง: เข้าสเตจทางไหนก็ต้องได้การซูม (ค่าที่ renderer.resize คำนวณ) เท่ากับคนที่เปิดเกมครั้งแรกแล้วเลือกสเตจเอง */
+async function zoomScene(browser, tag) {
+  const size = { w: 390, h: 844, touch: true, dpr: 2 }, zoom = {};
+  const cases = {
+    'stage 4 picked': {},
+    'stage 4 remembered': { store: remembered('haunted') },
+    'stage 4 turned sideways and back': { turned: true },
+    'stage 3 picked': { stage: 'castle' },
+    'stage 3 remembered': { stage: 'castle', store: remembered('castle') },
+    'stage 1 picked': { stage: 'grassland' },
+    'stage 1 after a visit to stage 4': { stage: 'grassland', store: remembered('haunted') }
+  };
+  for (const [name, o] of Object.entries(cases)) {
+    const { context, page, errors } = await openFight(browser, Object.assign({ size }, o));
+    if (o.turned) {
+      await turn(page, size.h, size.w);
+      await turn(page, size.w, size.h);
+    }
+    zoom[name] = await page.evaluate(() => CQ.debug.renderer.scale);
+    check(tag + name + ' no console/page errors', errors.length === 0, errors);
+    await context.close();
+  }
+  console.log('      ' + tag + 'zoom: ' + Object.entries(zoom).map(([name, z]) => name + ' ' + z.toFixed(2)).join(', '));
+  for (const name of Object.keys(cases)) {
+    const first = name.slice(0, 7) + ' picked';
+    if (name !== first) check(tag + name + ' has the zoom of ' + first, zoom[name] === zoom[first], zoom);
+  }
 }
 
 async function damageScene(browser, tag) {
@@ -1176,7 +1220,10 @@ async function fight(browser) {
     ['behind', behindScene], ['pause', pauseScene], ['win normal', winScene, 'normal'], ['win timed', winScene, 'timed']
   ];
   await runScenes(browser, scenes);
-  await runScenes(browser, WAKE_SIZES.map(size => ['wake ' + size.w + 'x' + size.h, wakeScene, size]));
+  const wake = (size, name, store) => ['wake ' + size.w + 'x' + size.h + name, wakeScene, { size, store }];
+  await runScenes(browser, WAKE_SIZES.map(size => wake(size, '')).concat(
+    WAKE_SIZES.filter(size => size.h > size.w).map(size => wake(size, ' remembered', remembered('haunted'))),
+    [['zoom 390x844', zoomScene]]));
 }
 
 // ── music ───────────────────────────────────────────────────────
