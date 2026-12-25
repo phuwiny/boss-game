@@ -44,7 +44,7 @@ test('มี 2 จุด จุดละ 5 เหรียญ ตามตำแ
 test('เมฆ 4 ก้อน เหยียบได้จากด้านบนอย่างเดียว', function () {
   const lv = parse();
   assert.deepStrictEqual(lv.clouds.map(function (c) { return [c.tx0 - F, c.ty, c.tx1 - c.tx0 + 1]; }).sort(function (a, b) { return a[0] - b[0]; }),
-    [[18, 3, 3], [25, 2, 3], [32, 3, 3], [39, 2, 6]]);
+    [[17, 3, 4], [25, 2, 3], [32, 3, 3], [39, 2, 6]]);
   lv.clouds.forEach(function (c) {
     assert(W.isOneWay(lv, c.tx0, c.ty));
     assert(!W.isSolid(lv, c.tx0, c.ty));

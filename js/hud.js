@@ -35,6 +35,8 @@
   // ไอคอน 9x9
   const ICONS = {
     coin: { m: { k: K, y: '#ffd23f', L: '#fff3a0', Y: '#d48a00' }, r: ['..kkkkk..', '.kyyyyyk.', 'kyLLLyyYk', 'kyLyyyyYk', 'kyLyyyyYk', 'kyyyyyyYk', 'kyyyyyYYk', '.kYYYYYk.', '..kkkkk..'] },
+    // เหรียญลับ (สเตจ 1)
+    secret: { m: { k: K, y: '#a874ff', L: '#efe0ff', Y: '#6b3fc4' }, r: ['..kkkkk..', '.kyyyyyk.', 'kyyyLyyYk', 'kyyLLLyYk', 'kyLLLLLYk', 'kyyLLLyYk', 'kyyyLyYYk', '.kYYYYYk.', '..kkkkk..'] },
     clock: { m: { k: K, w: '#ffffff', W: '#c9c2e6' }, r: ['..kkkkk..', '.kwwwwwk.', 'kwwwkwwwk', 'kwwwkwwwk', 'kwwwkkwwk', 'kwwwwwwwk', 'kwwwwwwWk', '.kWWWWWk.', '..kkkkk..'] },
     star: { m: { k: K, y: '#ffd23f', L: '#fff3a0', Y: '#e09b00' }, r: ['....k....', '...kyk...', 'kkkkLykkk', 'kyLyyyyYk', '.kyyyyYk.', '..kyyyk..', '.kyyYyyk.', '.kyk.kYk.', '.kk...kk.'] },
     mush: { m: { k: K, r: '#ff4d6a', w: '#ffffff', s: '#f7e7c6', S: '#d9bf92' }, r: ['..kkkkk..', '.krrwrrk.', 'krwwrrwrk', 'krrrrrrrk', '.kkkkkkk.', '..kssSk..', '..kssSk..', '..kkkkk..', '.........'] },
@@ -192,6 +194,17 @@
     }
     const p = g.player;
     let y = L.powersY;
+    // เหรียญลับ: เก็บแล้ว/ทั้งหมด แสดงตั้งแต่เริ่มให้รู้ว่าสเตจนี้มีของซ่อนอยู่
+    const sc = g.secrets;
+    if (sc) {
+      const sb = sc.bumpT != null && time - sc.bumpT < 0.22;
+      const str = '/' + sc.total;
+      pt.panel(0, y, 16 + textW(String(sc.total)) + 1 + textW(str) + 5, POWER_H);
+      pt.icon('secret', 4, y + 3);
+      const sx = pt.text(String(sc.collected), 16, y + (sb ? 3 : 4), sb ? '#ffffff' : '#d9bfff');
+      pt.text(str, sx, y + 4, '#cfc8ea');
+      y += POWER_H + 1;
+    }
     // Boss Stage: พลังชีวิต (หัวใจเต็ม/ว่าง) กะพริบเมื่อเหลือ 1 ขีด
     if (p.hpMax > 0) {
       const low = p.hp === 1 && Math.floor(time * 4) % 2 === 0;

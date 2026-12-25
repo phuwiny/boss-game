@@ -35,9 +35,9 @@
 - `CQ.Secrets.make(lv) -> null | { coins, clouds, collected, total, skyFound, skyVis, bumpT }`
 - `CQ.Secrets.step(s, p, dt) -> { found: boolean, picked: {coin, zoneDone, zoneTotal}[] }`
 
-- [ ] เขียน `tools/check-secret.js` ครอบคลุมตำแหน่ง, hash รายวัน, การปรากฏ, การเก็บ → รันแล้วต้องไม่ผ่าน
-- [ ] ทำให้ผ่าน: `node tools/check-secret.js`
-- [ ] Commit
+- [x] เขียน `tools/check-secret.js` ครอบคลุมตำแหน่ง, hash รายวัน, การปรากฏ, การเก็บ → รันแล้วต้องไม่ผ่าน
+- [x] ทำให้ผ่าน: `node tools/check-secret.js`
+- [x] Commit
 
 ### Task 2: เชื่อมเข้าเกม
 
@@ -45,15 +45,15 @@
 
 **Interfaces:** Consumes `CQ.Secrets`; Produces `g.secrets`, `Renderer.drawSecrets(g, time)`, HUD แถบเหรียญลับที่ `L.powersY`, `#win-secret`
 
-- [ ] เรียก `Secrets.step` ก่อนวนเก็บเหรียญทอง
-- [ ] ข้อความ `เหรียญลับในหลุมครบ 5/5!` / `เหรียญลับบนฟ้าครบ 5/5!` และหน้าสรุป `เหรียญลับ 3/10`
-- [ ] Commit
+- [x] เรียก `Secrets.step` ก่อนวนเก็บเหรียญทอง
+- [x] ข้อความ `เหรียญลับในหลุมครบ 5/5!` / `เหรียญลับบนฟ้าครบ 5/5!` และหน้าสรุป `เหรียญลับ 3/10`
+- [x] Commit
 
 ### Task 3: ตรวจทั้งด่านและเอกสาร
 
 **Files:** Create `tools/2026-12-25_qa-secret.cjs`; Modify `tools/check-level.js`, `MANUAL.md`, `README.md`
 
-- [ ] `check-level.js` เพิ่ม `lv.secrets` เป็นเป้าหมาย แล้วรัน `grassland` แยกตัวละครพร้อมกัน → `ผลตรวจ: ผ่าน ✓` ทั้ง 3
-- [ ] Browser QA ในเกมจริงที่ 1366x768, 844x390, 390x844, 640x360
-- [ ] อัปเดตคู่มือโดยไม่บอกตำแหน่งตรง ๆ
-- [ ] Commit และ push
+- [x] `check-level.js` เพิ่ม `lv.secrets` เป็นเป้าหมาย แล้วรัน `grassland` แยกตัวละครพร้อมกัน → `ผลตรวจ: ผ่าน ✓` ทั้ง 3
+- [x] Browser QA ในเกมจริงที่ 1366x768, 844x390, 390x844, 640x360
+- [x] อัปเดตคู่มือโดยไม่บอกตำแหน่งตรง ๆ
+- [x] Commit และ push
