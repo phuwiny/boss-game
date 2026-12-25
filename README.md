@@ -396,7 +396,8 @@ node tools/2026-10-22_qa-haunted.cjs logic  # phase: logic | visual | dark | per
 
 สองคำสั่งหลังต้องมี Playwright กับ Chromium สคริปต์เปิด server เอง กำหนด port ด้วย `QA_PORT` (ค่าเริ่ม 8021 และ 8001) และโฟลเดอร์ screenshot ด้วย `QA_OUT`
 phase `visual`, `motion` ของ qa-haunted เทียบสเตจ 1–3 กับ commit ใน `QA_BASE` ส่วน `perf` ต้องรันเดี่ยว ๆ ตอนเครื่องว่าง (`QA_ROUNDS`, และ `QA_BUSY=<ms>` ไว้พิสูจน์ว่า gate FAIL ได้จริง)
-เวลาที่วัดได้บนเครื่อง 4 แกน: `check-king`/`check-songs` ไม่ถึง 1 วินาที, `check-haunted` ราว 2 นาที, qa-king phase ละ 15–80 วินาที, qa-haunted phase ละ 3–25 วินาที และ `perf` ราว 4–5 นาที
+`perf` กำหนดให้สเตจ 4 ไม่เกิน 1.2 เท่าของ Castle ทั้งเวลาวาดจริง (p95 ของแต่ละ round แล้วใช้ค่ากลาง) และค่ากลางของช่วงห่าง RAF
+เวลาที่วัดได้บนเครื่อง 4 แกน: `check-king`/`check-songs` ไม่ถึง 1 วินาที, `check-haunted` ราว 2 นาที, qa-king phase ละ 15–80 วินาที, qa-haunted phase ละ 3–25 วินาที และ `perf` ราว 3.5–4 นาที
 
 ## แก้หน้าตาตัวละคร (pixel art)
 
