@@ -44,7 +44,10 @@
     guard: { m: { k: K, p: '#ff8fc0', P: '#d9467f', L: '#ffd3e6' }, r: ['kkkkkkkkk', 'kLLppppPk', 'kLppppPPk', 'kLppppPPk', 'kpppppPPk', '.kppppPk.', '.kpppPPk.', '..kpPPk..', '...kkk...'] },
     // Boss Stage: พลังชีวิต (หัวใจ) และบอส (หัวกะโหลก)
     heart: { m: { k: K, r: '#ff4d6a', L: '#ffc2cd', R: '#c42a48' }, r: ['.kkk.kkk.', 'kLLrkrrrk', 'kLrrrrrRk', 'krrrrrrRk', '.krrrrRk.', '..krrRk..', '...kRk...', '....k....', '.........'] },
-    skull: { m: { k: K, w: '#f0e6d8', W: '#b9ab98', r: '#ff3b3b' }, r: ['..kkkkk..', '.kwwwwwk.', 'kwwwwwwWk', 'kwrrwrrWk', 'kwrrwrrWk', 'kwwwkwwWk', '.kwwwwWk.', '..kwkWk..', '...kkk...'] }
+    skull: { m: { k: K, w: '#f0e6d8', W: '#b9ab98', r: '#ff3b3b' }, r: ['..kkkkk..', '.kwwwwwk.', 'kwwwwwwWk', 'kwrrwrrWk', 'kwrrwrrWk', 'kwwwkwwWk', '.kwwwwWk.', '..kwkWk..', '...kkk...'] },
+    // สเตจ 4: สีโล่ของราชาฟักทอง แยกด้วยลายเหมือนบล็อก (ม่วง = พระจันทร์เสี้ยว, ส้ม = สี่เหลี่ยมหน้าฟักทอง)
+    moon: { m: { k: K, p: '#a274e6', L: '#efe2ff' }, r: ['...kkk...', '..kLpk.k.', '.kLpk.kLk', 'kLLpk..k.', 'kLLpk....', 'kLLppk.kk', '.kLpppkpk', '..kppppk.', '...kkkk..'] },
+    square: { m: { k: K, o: '#ff9b2a', L: '#ffe2b0' }, r: ['kkkkkkkkk', 'kLLLLLLLk', 'kLoooooLk', 'kLokokoLk', 'kLoooooLk', 'kLokkkoLk', 'kLoooooLk', 'kLLLLLLLk', 'kkkkkkkkk'] }
   };
   const POWER_COLOR = { wing: ['#bfe6ff', '#6fb8ef'], mush: ['#ff9db0', '#ff4d6a'], star: ['#fff3a0', '#ffc21a'], float: ['#e2edff', '#7fb0ff'], guard: ['#ffd3e6', '#ff6fa8'] };
   const DIM = '#5a5078';
@@ -204,7 +207,9 @@
     if (b && b.state !== 'sleep' && !(b.dead && b.deadT > 1.2)) {
       const angry = b.hp <= b.hpMax / 2;
       pt.panel(0, y, BOSS_W, POWER_H);
-      pt.icon('skull', 3, y + 3);
+      // ราชาฟักทอง: ไอคอนบอกสีโล่ด้วยลาย โล่แตกแล้วเป็นกะโหลก
+      const shield = g.stage && g.stage.bossKind === 'king' && !b.dead ? b.shield : null;
+      pt.icon(shield === 'purple' ? 'moon' : shield === 'orange' ? 'square' : 'skull', 3, y + 3);
       pt.bar(14, y + 5, BOSS_W - 18, 5, b.hp / b.hpMax, b.flash > 0 ? ['#ffffff', '#ffe0d8'] : angry ? ['#ffb0a0', '#ff3b2a'] : ['#ffcf9a', '#e8661e']);
       y += POWER_H + 1;
     }
@@ -238,5 +243,5 @@
     }
   }
 
-  CQ.HUD = { pixelSize: pixelSize, layout: layout, draw: draw };
+  CQ.HUD = { pixelSize: pixelSize, layout: layout, draw: draw, ICONS: ICONS };
 })(typeof window !== 'undefined' ? window : globalThis);

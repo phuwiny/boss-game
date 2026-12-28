@@ -228,7 +228,7 @@
   }
 
   /**
-   * opts = { touch: จอสัมผัส, bottomInset: ความสูงของปุ่มควบคุมจากขอบล่างจอ (CSS px) }
+   * opts = { touch: จอสัมผัส, bottomInset: ความสูงของปุ่มเดินและปุ่มกระโดดจากขอบล่างจอ (CSS px) }
    */
   Renderer.prototype.resize = function (cssW, cssH, dpr, opts) {
     opts = opts || {};
@@ -243,7 +243,7 @@
       // มือถือแนวนอนจอเตี้ย (เช่นมีแถบเบราว์เซอร์) สูตรข้างบนจะได้ k = 1 ภาพซูมออกจนกว้างเกิน
       // จึงยอมเห็นด่านเตี้ยลงเพื่อให้ตัวละครใหญ่พอเล่นด้วยนิ้วได้
       while (cssH * px / k > TOUCH_MAX_VIEW_H && cssH * px / (k + 1) >= TOUCH_MIN_VIEW_H && cssW * px / (k + 1) >= MIN_VIEW_W * 0.78) k++;
-      // ปุ่มควบคุมต้องบังแค่ชั้นดินใต้พื้น ไม่บังพื้นที่ตัวละครยืน (เผื่อขอบ 8px)
+      // ปุ่มเดินและปุ่มกระโดดต้องบังแค่ชั้นดินใต้พื้น ไม่บังพื้นที่ตัวละครยืน (เผื่อขอบ 8px)
       const dirt = (CQ.LEVEL_ROWS - GROUND_ROW) * T - 8;
       if (opts.bottomInset > 0) k = Math.max(k, Math.ceil(opts.bottomInset * px / dirt));
     }
@@ -982,8 +982,8 @@
     }
     if (haunted) this.hauntedCeilingDecor(decor, lv); // ใยแมงมุมตามมุมเพดาน (render-haunted.js)
     if (lv.start) decor.push({ k: 'sign', x: (lv.start.tx + 3) * T + 16, y: (lv.start.ty + 1) * T, back: true });
-    if (lv.boss) {
-      // บัลลังก์ด้านหลังบอส
+    if (lv.boss && !haunted) {
+      // บัลลังก์ด้านหลังบอส (ปราสาทเท่านั้น: สเตจ 4 ใช้ราชาฟักทอง)
       decor.push({ k: 'throne', x: (lv.boss.tx + 1.5) * T, y: (lv.boss.ty + 1) * T, back: true });
     }
     this.decor = decor;
@@ -1309,7 +1309,14 @@
       for (let i = 0; i < g.spawners.length; i++) this.drawSpawner(g.spawners[i], time);
       for (let i = 0; i < g.rocks.length; i++) this.drawRock(g.rocks[i]);
     }
-    if (g.boss) this.drawBoss(g.boss, time);
+    if (g.stage && g.stage.bossKind === 'king') {
+      // ราชาฟักทอง โล่ และคลื่น (render-haunted.js)
+      if (g.boss) {
+        this.drawKing(g.boss, time);
+        this.drawKingShield(g.boss, time);
+      }
+      if (g.waves) for (let i = 0; i < g.waves.length; i++) this.drawWave(g.waves[i], time);
+    } else if (g.boss) this.drawBoss(g.boss, time);
     if (g.deathAnim) this.drawHero(g.deathAnim, g, time, true);
     else if (!(g.player.invuln > 0 && Math.floor(time * 18) % 2 === 0)) this.drawHero(g.player, g, time, false);
     if (g.shots) {

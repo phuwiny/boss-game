@@ -1349,7 +1349,8 @@ body[data-touch-size="large"] { --control-size: 80px; --jump-size: 92px; }
 body.touch #hud-right > :not(#btn-pause) { display: none; }
 body.touch.in-game.overlay #touch { display: none; }
 body.touch .icon-btn { --p: 3px; min-width: 44px; min-height: 44px; }
-#toast { max-width: calc(100% - 32px - var(--safe-l) - var(--safe-r)); white-space: normal; text-align: center; font-size: 16px; }
+/* width: max-content = left: 50% ไม่บีบกล่องเหลือครึ่งจอ ข้อความกว้างตามเนื้อหาจนถึง max-width */
+#toast { width: max-content; max-width: calc(100% - 32px - var(--safe-l) - var(--safe-r)); white-space: normal; text-wrap: balance; text-align: center; font-size: 16px; }
 @media (max-width: 700px) and (min-height: 521px) {
   #screen-title { padding: max(10px, var(--safe-t)) max(10px, var(--safe-r)) max(10px, var(--safe-b)) max(10px, var(--safe-l)); }
   #screen-title .title-card { grid-template-columns: 1fr; width: min(470px, 100%); border-radius: 16px; }

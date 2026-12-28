@@ -10,6 +10,8 @@
  * opts.ledgeFloat ลองเดินตกขอบพร้อมกดกระโดดค้าง (ลอยตัวทันทีที่ระดับขอบ) และกดกระโดดกลางอากาศหลังตกขอบ
  *                (ค่าเริ่ม false — ใช้ตรวจทางลัดของ Mew เท่านั้น ไม่ใช้กับกฎ 1/3 จึงไม่ทำให้การตรวจหลักช้าลง)
  * opts.bounds   {tx0, tx1} ไม่ไปยืนนอกช่วงคอลัมน์นี้ (±1 ช่อง) หรือ null
+ * opts.stopWhenAll หยุดทันทีที่เก็บเป้าหมายครบทุกตัว (ค่าเริ่ม false) — got ครบจึงเท่ากับรันจนหมดทุกประการ
+ *                ต่างแค่ standing ที่นับได้น้อยลง และคืน early: true; ไม่ครบก็รันจนหมดเหมือนเดิม
  *
  * node ใน BFS = ตำแหน่งยืน + สถานะสวิตช์ (sw) + บล็อกที่ค้าง pending
  * ด่านที่ไม่มีสวิตช์จะไม่แตะสถานะสวิตช์เลย (เร็วเท่าเดิม และผลเหมือนเดิมทุกตำแหน่ง)
@@ -19,6 +21,7 @@
 const HOLDS = [4, 14, 999];  // กดกระโดดค้างกี่เฟรม
 const TURNS = [20, 45];      // เฟรมที่เปลี่ยนทิศกลางอากาศ
 const AIR_AT = [25, 45];     // เฟรมที่กดกระโดดกลางอากาศ (opts.airJumps)
+const DONE = {};             // ใช้ throw ออกจาก BFS ซ้อนลึกเมื่อเก็บเป้าหมายครบ (opts.stopWhenAll)
 
 const input = function (dir, jump, pressed) {
   return { left: dir < 0, right: dir > 0, jump: jump, jumpPressed: pressed };
@@ -33,6 +36,8 @@ function reach(CQ, lv, ch, targets, opts) {
   const startSw = opts.sw || 'purple';
   const toggles = opts.toggles !== false;
   const bounds = opts.bounds || null;
+  const stopWhenAll = !!opts.stopWhenAll;
+  if (stopWhenAll && !targets.length) return { got: new Set(), standing: 0, early: true };
   const hasSw = !!(lv.switches && lv.switches.length) || startSw !== 'purple';
   const ev = hasSw ? [] : null;
   const savedSw = lv.sw, savedPending = Array.from(lv.swPending || []);
@@ -44,6 +49,7 @@ function reach(CQ, lv, ch, targets, opts) {
     targetIndex.get(k).push(i);
   });
   const got = new Set();
+  let early = false;
   const seen = new Set();
   const queue = [];
 
@@ -60,7 +66,10 @@ function reach(CQ, lv, ch, targets, opts) {
         const list = targetIndex.get(ty * lv.w + tx);
         if (!list || got.has(list[0])) continue;
         const cx = tx * T + T / 2, cy = ty * T + T / 2;
-        if (W.overlap(p.x, p.y, p.w, p.h, cx - R, cy - R, R * 2, R * 2)) list.forEach(function (i) { got.add(i); });
+        if (W.overlap(p.x, p.y, p.w, p.h, cx - R, cy - R, R * 2, R * 2)) {
+          list.forEach(function (i) { got.add(i); });
+          if (stopWhenAll && got.size === targets.length) throw DONE;
+        }
       }
     }
   }
@@ -206,6 +215,9 @@ function reach(CQ, lv, ch, targets, opts) {
       }
       if (hasSw && toggles) shoot(s);
     }
+  } catch (e) {
+    if (e !== DONE) throw e;
+    early = true;
   } finally {
     if (hasSw) {
       Switches.setState(lv, savedSw);
@@ -213,7 +225,7 @@ function reach(CQ, lv, ch, targets, opts) {
     }
   }
 
-  return { got: got, standing: seen.size };
+  return { got: got, standing: seen.size, early: early };
 }
 
 module.exports = { reach: reach };
