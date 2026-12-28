@@ -373,12 +373,12 @@ t('reach: start และ bounds', function () {
 // แต่ละกฎแยกฟังก์ชัน จึงทดสอบด้วยด่านจำลองเล็ก ๆ ได้ (BFS ของด่านใหญ่ช้า)
 const CL = require('./check-level.js');
 function collector() {
-  const o = { fails: [], warns: [] };
-  o.fail = m => o.fails.push(m); o.warn = m => o.warns.push(m); o.log = function () {};
+  const o = { fails: [], warns: [], logs: [] };
+  o.fail = m => o.fails.push(m); o.warn = m => o.warns.push(m); o.log = m => o.logs.push(m);
   return o;
 }
 const parseFixed = sections => { const lv = CL.CQ.parseLevel(sections, { staticPlatforms: true }); same(lv.errors, []); return lv; };
-const clBobo = CL.CQ.CHARACTERS.find(c => c.id === 'bobo');
+const clBobo = CL.CQ.CHARACTERS.find(c => c.id === 'bobo'), clMew = CL.CQ.CHARACTERS.find(c => c.id === 'mew');
 // สอง section กว้าง 8: ห้อง 0 = P, หัวใจ, เหรียญ (5,13); ห้อง 1 = เช็กพอยต์ (8,13), เหรียญ (11,13)
 function rooms2(edit0, edit1) {
   const r0 = grid(8, [[1, 13, 'PH'], [5, 13, 'o']]);
@@ -448,13 +448,64 @@ t('fixedCoins กฎ 1: เหรียญที่ไปไม่ถึงจ�
   assert.ok(o.fails.some(m => m.indexOf('จากจุดเริ่ม') >= 0 && m.indexOf('(5, 8)') >= 0), o.fails.join('\n'));
 });
 t('fixedCoins กฎ 5 + checkFixed: เตือนทางลัด Mew (ไม่ fail) และเรียกครบทุกกฎ', function () {
-  const o = collector(); CL.checkFixed(parseFixed([HIGH_LEDGE]), 'ทดสอบ', [clBobo], o);
+  const o = collector(); CL.checkFixed(parseFixed([HIGH_LEDGE]), 'ทดสอบ', [clBobo, clMew], o);
   assert.ok(o.fails.some(m => m.indexOf('มีเหรียญ 1 เหรียญ') >= 0), o.fails.join('\n'));
   assert.ok(o.fails.some(m => m.indexOf('ไอเทม') >= 0 && m.indexOf('(8, 8)') < 0), o.fails.join('\n'));
   assert.ok(o.fails.some(m => m.indexOf('(8, 8)') >= 0), o.fails.join('\n')); // กฎ 1: Bobo เก็บไม่ได้
   same(o.warns, ['  ⚠ ทางลัด Mew: เหรียญ (8, 8) ห้อง 0 (ม่วง, ส้ม)']);
   const o2 = collector(); CL.mewShortcuts(parseFixed([grid(6, [[1, 13, 'P'], [4, 13, 'o']])]), o2);
   same(o2.fails, []); same(o2.warns, []); // Bobo ก็เก็บได้ = ไม่เตือน
+});
+t('fixedCoins กฎ 5: ไม่เลือก Mew = ข้ามกฎ 5 (ไม่จำลอง Mew) และบอกในผล', function () {
+  const o = collector(); CL.checkFixed(parseFixed([HIGH_LEDGE]), 'ทดสอบ', [clBobo], o);
+  same(o.warns, []);
+  assert.ok(o.logs.some(m => m.indexOf('ข้ามกฎ 5') >= 0), o.logs.join('\n'));
+  const lv = parseFixed([HIGH_LEDGE]);
+  same(CL.planShortcuts(lv, 'ทดสอบ', [clBobo]).map(j => j.kind), ['log']);
+  same(CL.planShortcuts(lv, 'ทดสอบ', [clBobo, clMew]).map(j => j.kind), ['shortcut']);
+});
+t('แผนงาน: กฎ 1/3 ครบทุก (ตัวละคร × ห้อง × สี) เรียงเหมือนที่พิมพ์ และงานมีน้ำหนักให้แจกงานหนักก่อน', function () {
+  const lv = parseFixed(rooms2());
+  const jobs = CL.planFixedReach(lv, 'ทดสอบ', [clBobo, clMew]);
+  same(jobs.map(j => [j.kind, j.charId, j.room, j.sw].join(':')), [
+    'fixed1:bobo::', 'fixed1:mew::',
+    'fixed3:bobo:0:purple', 'fixed3:mew:0:purple',
+    'fixed3:bobo:1:purple', 'fixed3:mew:1:purple', 'fixed3:bobo:1:orange', 'fixed3:mew:1:orange'
+  ]);
+  assert.ok(jobs.every(j => j.weight > 0));
+  const bad = CL.planFixedReach(parseFixed(rooms2(null, r => setCell(r, 0, 13, '.'))), 'ทดสอบ', [clBobo]);
+  assert.ok(bad.some(j => j.kind === 'fail' && j.weight === 0 && j.msg.indexOf('ห้อง 1') >= 0));
+});
+t('reach stopWhenAll: หยุดเมื่อเก็บครบ ได้ got เท่ากับรันจนหมด; เก็บไม่ครบ = รันจนหมดเหมือนเดิม', function () {
+  const lv = parseFixed(rooms2()); const tgAll = lv.coins.concat(lv.items).map(c => ({ tx: c.tx, ty: c.ty }));
+  const full = reach(CQ, lv, bobo, tgAll, {}), early = reach(CQ, lv, bobo, tgAll, { stopWhenAll: true });
+  assert.strictEqual(full.early, false); assert.strictEqual(early.early, true);
+  same([...early.got].sort(), [...full.got].sort()); assert.strictEqual(early.got.size, tgAll.length);
+  assert.ok(early.standing <= full.standing);
+  // เป้าหมายที่ไปไม่ถึง (ฝังในพื้น) ทำให้ไม่ครบ → ไม่หยุดก่อน ผลต้องเหมือนไม่ใช้ตัวเลือก
+  const tgBad = tgAll.concat([{ tx: 3, ty: 15 }]);
+  const a = reach(CQ, lv, bobo, tgBad, {}), b = reach(CQ, lv, bobo, tgBad, { stopWhenAll: true });
+  assert.strictEqual(b.early, false); same([...b.got].sort(), [...a.got].sort()); assert.strictEqual(b.standing, a.standing);
+  const none = reach(CQ, lv, bobo, [], { stopWhenAll: true });
+  assert.strictEqual(none.early, true); assert.strictEqual(none.standing, 0);
+});
+t('worker: รับงาน คืนเหตุการณ์ที่พิมพ์; งานผิดชนิดคืน error (ไม่ค้าง)', function () {
+  // รันในโปรเซสลูกเพื่อให้เทสต์ยังเป็นแบบ sync (worker ตอบกลับแบบ async)
+  const script = `
+    const { Worker } = require('worker_threads');
+    const w = new Worker(${JSON.stringify(path.join(__dirname, 'lib', 'check-worker.js'))});
+    const ask = job => new Promise((res, rej) => { w.once('message', res); w.once('error', rej); w.postMessage({ stageId: 'haunted', job }); });
+    (async () => {
+      const out = [await ask({ kind: 'log', msg: 'สวัสดี' }), await ask({ kind: 'fail', msg: 'พัง' }), await ask({ kind: 'ไม่มีชนิดนี้' })];
+      await w.terminate();
+      console.log(JSON.stringify(out));
+    })();`;
+  const r = require('child_process').spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 60000 });
+  assert.strictEqual(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  same(out[0].events, [['log', 'สวัสดี']]);
+  same(out[1].events, [['fail', 'พัง']]);
+  assert.ok(typeof out[2].error === 'string' && out[2].error.indexOf('ไม่รู้จักชนิดงาน') >= 0, JSON.stringify(out[2]));
 });
 // LEDGE_FLOAT: ห้อง 0 (กว้าง 3) มีแค่จุดเริ่มและกำแพงขวา (คอลัมน์ 2) ไม่มีเหรียญ
 // ห้อง 1 (เริ่มคอลัมน์ 3): เช็กพอยต์บนหิ้ง (3-4, แถว 9-13); คอลัมน์ 5 โล่งถึงฟ้า แล้วคอลัมน์ 6-11 มีเพดานทึบแถว 0-7
@@ -485,6 +536,97 @@ t('fixedCoins กฎ 5: ตรวจทีละห้องจากเช็�
   const o2 = collector(); CL.mewShortcuts(ledgeFloat('M'), o2);
   same(o2.fails, []);
   same(o2.warns, ['  ⚠ ทางลัด Mew: เหรียญ (13, 8) ห้อง 1 (ส้ม)']);
+});
+
+// ── บอสในกติกา fixedCoins + สเตจ 4 จริง (ห้อง 7) ───────────────────
+// ใช้ CL.CQ ซึ่ง tools/check-level.js โหลด js/stage-haunted.js ไว้แล้ว
+const haunted = CL.CQ.STAGES.find(s => s.id === 'haunted');
+const hauntedLevel = () => CL.CQ.parseLevel(haunted.sections, { staticPlatforms: true });
+const ROOM7 = 248;
+const GALLERY_END = 35; // คอลัมน์ในห้อง 6 ที่ปลายระเบียง (หลังประตูส้ม) เริ่ม
+
+t('สเตจ 4: 288 ช่อง 7 ห้อง เหรียญ 40 ไอเทมเดิม และบอสในห้อง 7', function () {
+  const lv = hauntedLevel();
+  same(lv.errors, []);
+  assert.strictEqual(lv.w, 288);
+  assert.strictEqual(lv.rooms.length, 7);
+  same(lv.rooms[6], { tx0: ROOM7, tx1: 287 });
+  assert.strictEqual(lv.coins.length, 40);
+  same(lv.items.map(i => i.type).sort(), ['heart', 'heart', 'heart', 'mush']);
+  same([lv.boss.tx, lv.boss.ty], [ROOM7 + 33, 13]);
+  same([haunted.boss, haunted.bossKind, haunted.bossCoins, haunted.recordVer], [true, 'king', 5, { normal: 'v3', timed: 'v2' }]);
+});
+t('bossTargets: จุดเหรียญจากบอส tx-8..tx+2, ty-1..ty; ด่านไม่มีบอสได้รายการว่าง', function () {
+  const tg = CL.bossTargets({ boss: { tx: 20, ty: 13 } });
+  assert.strictEqual(tg.length, 22);
+  const cells = new Set(tg.map(c => c.tx + ',' + c.ty));
+  assert.strictEqual(cells.size, 22);
+  ['12,12', '22,12', '12,13', '22,13'].forEach(c => assert.ok(cells.has(c), c));
+  assert.ok(tg.every(c => c.what === 'จุดเหรียญจากบอส'));
+  same(CL.bossTargets(parseFixed(rooms2())), []);
+});
+t('fixedCoins กฎ 1/3: จุดเหรียญจากบอสที่เข้าไม่ถึง = fail', function () {
+  // ห้อง 1 (เริ่มคอลัมน์ 8): บอสที่ (20, 13) ผนังทึบคอลัมน์ 17 ปิดจุดเหรียญฝั่งขวา
+  const lv = parseFixed([rooms2()[0], grid(16, [[0, 13, 'C'], [12, 13, 'X']])]);
+  for (let y = 0; y <= 13; y++) lv.tiles[y * lv.w + 17] = CL.CQ.TILE.BRICK;
+  const o = collector(); CL.fixedReach(lv, 'ทดสอบ', [clBobo], o);
+  ['จากจุดเริ่ม', 'ห้อง 1 จากเช็กพอยต์ (ม่วง)', 'ห้อง 1 จากเช็กพอยต์ (ส้ม)'].forEach(function (where) {
+    assert.ok(o.fails.some(m => m.indexOf(where) >= 0 && m.indexOf('จุดเหรียญจากบอส ช่อง (22, 13)') >= 0), where + '\n' + o.fails.join('\n'));
+  });
+});
+
+t('สเตจ 4: ห้อง 1–6 ตรงกับ commit 9fe65bb', function () {
+  const src = require('child_process').execFileSync('git', ['show', '9fe65bb:js/stage-haunted.js'], { cwd: ROOT, encoding: 'utf8' });
+  const old = { CQ: { STAGES: [] } };
+  old.window = old;
+  vm.runInNewContext(src, old);
+  const before = old.CQ.STAGES[0].sections;
+  assert.strictEqual(before.length, 6);
+  same(haunted.sections.slice(0, 6), JSON.parse(JSON.stringify(before)));
+});
+// จุดแถว 9 เหนือกลางแท่น: กระโดดจากพื้นไม่ถึง ต้องขึ้นแท่นก่อน (แถว 10 กระโดดจากพื้นทะลุตำแหน่งแท่นถึง จึงจับไม่ได้ว่าแท่นหาย)
+function boboPlatforms(removePlatforms) {
+  const lv = hauntedLevel(), room = lv.rooms[6];
+  if (removePlatforms) {
+    [[6, CL.CQ.TILE.PURPLE], [14, CL.CQ.TILE.ORANGE]].forEach(function (p) {
+      for (let tx = ROOM7 + p[0]; tx < ROOM7 + p[0] + 3; tx++) {
+        assert.strictEqual(lv.tiles[11 * lv.w + tx], p[1], 'ต้องมีแท่นที่คอลัมน์ ' + tx);
+        lv.tiles[11 * lv.w + tx] = CL.CQ.TILE.EMPTY;
+      }
+    });
+  }
+  const cp = lv.checkpoints.find(c => c.tx >= room.tx0 && c.tx <= room.tx1);
+  const tg = [{ tx: ROOM7 + 7, ty: 9 }, { tx: ROOM7 + 15, ty: 9 }];
+  return ['purple', 'orange'].map(function (sw) {
+    return reach(CL.CQ, lv, clBobo, tg, { start: cp, sw: sw, bounds: room }).got.size;
+  });
+}
+t('สเตจ 4 ห้อง 7: Bobo ขึ้นแท่นทั้งสองได้จากเช็กพอยต์ทั้งสองสี', function () {
+  same(boboPlatforms(false), [2, 2]);
+});
+t('สเตจ 4 ห้อง 7: ถ้าไม่มีแท่น Bobo ไปไม่ถึงทั้งสองจุด (เทสต์จับแท่นหายได้จริง)', function () {
+  same(boboPlatforms(true), [0, 0]);
+});
+// ทางลัดย้อนกลับ: Mew จากเช็กพอยต์ห้อง 7 ไปเก็บ 2 เหรียญปลายระเบียงห้อง 6
+// เริ่มสีม่วงอย่างเดียวพอ เพราะสลับสวิตช์ในห้องได้ BFS จึงครอบคลุมสีส้มด้วย (จำลอง Mew รอบละราว 1 นาที)
+function mewBackdoor(removeWall) {
+  const lv = hauntedLevel(), room7 = lv.rooms[6];
+  const tg = lv.coins.filter(c => c.tx >= lv.rooms[5].tx0 + GALLERY_END && c.tx <= lv.rooms[5].tx1 && c.ty < 5).map(c => ({ tx: c.tx, ty: c.ty }));
+  assert.strictEqual(tg.length, 2);
+  if (removeWall) {
+    for (let ty = 2; ty <= 9; ty++) {
+      assert.strictEqual(lv.tiles[ty * lv.w + ROOM7], CL.CQ.TILE.BRICK, 'ต้องมีผนังที่แถว ' + ty);
+      lv.tiles[ty * lv.w + ROOM7] = CL.CQ.TILE.EMPTY;
+    }
+  }
+  const cp = lv.checkpoints.find(c => c.tx >= room7.tx0 && c.tx <= room7.tx1);
+  return reach(CL.CQ, lv, clMew, tg, { start: cp, airJumps: true, ledgeFloat: true, bounds: { tx0: 239, tx1: 266 } }).got.size;
+}
+t('สเตจ 4 ห้อง 7: Mew เก็บเหรียญปลายห้อง 6 จากด้านหลังไม่ได้', function () {
+  assert.strictEqual(mewBackdoor(false), 0);
+});
+t('สเตจ 4 ห้อง 7: ถ้าไม่มีผนังคอลัมน์ 248 Mew เก็บได้ 2 เหรียญ (เทสต์จับทางลัดได้จริง)', function () {
+  assert.strictEqual(mewBackdoor(true), 2);
 });
 
 console.log('\nผ่านทั้งหมด ' + n + ' ข้อ');

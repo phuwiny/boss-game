@@ -12,6 +12,7 @@
   const Input = CQ.Input;
   const Spawn = CQ.Spawn;
   const Boss = CQ.Boss;
+  const King = CQ.PumpkinKing;
   const Pumpkin = CQ.Pumpkin;
   const Switches = CQ.Switches;
   const Secrets = CQ.Secrets;
@@ -192,10 +193,11 @@
       clearT: 0,
       showMinimap: false,
       // Boss Stage
-      boss: lv.boss ? Boss.makeBoss(lv) : null,
+      boss: newBoss(lv),
       bossDefeated: false, // ชนะบอสแล้ว: บอสไม่กลับมาอีกจนจบด่าน แม้จะพลาด
       shots: [],           // กระสุนพลังของผู้เล่น
       fires: [],           // ลูกไฟของบอส
+      waves: [],           // คลื่นจากการทุบพื้นของราชาฟักทอง (สเตจ 4)
       rocks: [],           // หินที่กำลังหล่น
       spawners: lv.rocks.map(Boss.makeSpawner),
       shotCD: 0
@@ -205,6 +207,12 @@
     renderer.prepareHero(ch.id);
     renderer.look = 0;
     renderer.updateCamera(focusPoint(), 1, 0, true);
+  }
+
+  /** บอสของด่านปัจจุบัน (null = ด่านไม่มีบอส) */
+  function newBoss(lv) {
+    if (!lv.boss) return null;
+    return CQ.getStage(stageId).bossKind === 'king' ? King.makeKing(lv) : Boss.makeBoss(lv);
   }
 
   function focusPoint() {
@@ -467,7 +475,7 @@
       burst(c.x, c.y, 14, ['#b07cff', '#e2ccff', '#ffffff'], 170, 'star');
       spawn({ kind: 'text', text: 'เหรียญลับ!', x: c.x, y: c.y - 14, vx: 0, vy: -45, g: 0, color: '#e2ccff', life: 1 });
       g.secrets.bumpT = clock;
-      if (e.zoneDone === e.zoneTotal) toast('เหรียญลับ' + SECRET_PLACE[c.zone] + 'ครบ ' + e.zoneDone + '/' + e.zoneTotal + '!');
+      if (e.zoneDone === e.zoneTotal) toast('เหรียญลับ' + SECRET_PLACE[e.coin.zone] + 'ครบ ' + e.zoneDone + '/' + e.zoneTotal + '!');
     });
   }
 
@@ -629,6 +637,7 @@
     g.flash = 1;
     g.shots.length = 0;
     g.fires.length = 0;
+    g.waves.length = 0;
     g.rocks.length = 0;
     Sound.sfx.die();
     burst(p.x + p.w / 2, p.y + p.h / 2, 10, ['#ff6a3d', '#ffd3ad', '#ffffff'], 160, 'circle');
@@ -649,16 +658,41 @@
     g.deathAnim = null;
     resetMotion();
     pendingJump = false;
-    // กระสุน/ลูกไฟถูกล้างแล้วใน kill() และระหว่างกำลังพลาดไม่มีอะไรเพิ่มเข้ามา (ลูกไฟฟักทองถูกทิ้ง บอสไม่ขยับ)
+    // kill() ล้างกระสุน ลูกไฟ คลื่น และหินไปแล้ว ระหว่างกำลังพลาดก็ไม่มีอะไรเพิ่ม (บอสไม่ขยับ ฟักทองยังขยับแต่ลูกไฟถูกทิ้ง)
+    // resetBossFight() ให้บอสที่ยังไม่แพ้กลับไปหลับพลังเต็ม และเอาฟักทองที่บอสเรียกออก
+    resetBossFight();
     // บล็อกที่จะทึบแต่ทับผู้เล่น/ศัตรูอยู่ ค้างโปร่งไว้ก่อน (ใช้ชุดตัวเดียวกับตอนสลับสวิตช์)
     Switches.setState(g.lv, r.sw || 'purple', switchBodies());
-    // Boss Stage: บอสที่ยังไม่แพ้กลับมาพลังเต็มที่เดิม (แพ้แล้วไม่กลับมาอีก)
-    if (g.boss && !g.bossDefeated) g.boss = Boss.makeBoss(g.lv);
+    syncStageMusic();
+  }
+
+  /**
+   * จุดเดียวที่เลือกเพลงของสเตจจากสถานะเกม: บอสตื่นและยังไม่แพ้ = bossSong นอกนั้น = song
+   * สเตจที่ไม่มี song ใช้ไฟล์เพลง (music) ตามเดิม
+   */
+  function syncStageMusic() {
+    const st = g.stage, b = g.boss;
+    if (!st.song) { Sound.startMusic(st.music); return; }
+    Sound.startMusic(st.music, st.bossSong && b && b.state !== 'sleep' && !b.dead ? st.bossSong : st.song);
+  }
+
+  /** ล้างของที่บอสปล่อยไว้: ลูกไฟ คลื่น และฟักทองที่ราชาฟักทองเรียก */
+  function clearBossThreats() {
+    g.fires.length = 0;
+    g.waves.length = 0;
+    g.enemies = g.enemies.filter(function (e) { return !e.summoned; });
+  }
+
+  /** บอสที่ยังไม่แพ้กลับมาหลับพลังเต็มที่เดิม (แพ้แล้วไม่กลับมาอีก) และไม่มีของค้างจากไฟต์ก่อน */
+  function resetBossFight() {
+    if (!g.bossDefeated) g.boss = newBoss(g.lv);
+    clearBossThreats();
   }
 
   /**
    * เมนูหยุดเกม "กลับเช็กพอยต์" (สเตจ 4): ย้ายไปจุดเกิดใหม่ล่าสุดโดยไม่นับว่าพลาด
    * คงพลังชีวิต กันตาย และไอเทมที่มีไว้ สวิตช์กลับเป็นสถานะที่เช็กพอยต์จำไว้
+   * บอสที่ยังไม่แพ้เริ่มใหม่เหมือนตอนพลาด (ถอยไปพักแล้วกลับมาสู้ต่อไม่ได้)
    */
   function returnToCheckpoint() {
     if (state !== 'paused' || !g.stage.checkpointReturn) return;
@@ -676,9 +710,9 @@
       p.ride = null;
       p.invuln = P.HURT_INVULN;
       g.player = p;
+      resetBossFight();
       Switches.setState(g.lv, r.sw || 'purple', switchBodies());
       g.shots.length = 0;
-      g.fires.length = 0;
       pendingJump = false;
       resetMotion();
     }
@@ -690,6 +724,7 @@
   /** คืนค่า true ถ้าผู้เล่นพลาด (หยุดสเต็ปนี้) */
   function stepBossStage(p, inp, dt) {
     const lv = g.lv;
+    const king = isKing();
 
     // ยิงพลัง: กดค้างได้ ยิงได้เมื่อกระสุนบนจอยังไม่ครบจำนวนของตัวละคร
     const w = g.char.shot;
@@ -716,13 +751,23 @@
     const b = g.boss;
     if (b) {
       const evs = [];
-      Boss.stepBoss(b, p, dt, g.fires, evs);
-      for (let i = 0; i < evs.length; i++) bossEvent(evs[i], b);
+      if (king) King.stepKing(b, { lv: lv, p: p, fires: g.fires, waves: g.waves, minions: minionCount() }, dt, evs);
+      else Boss.stepBoss(b, p, dt, g.fires, evs);
+      for (let i = 0; i < evs.length; i++) (king ? kingEvent : bossEvent)(evs[i], b);
       if (b.dead) bossDying(b, dt);
       else if (b.state !== 'sleep' && !(p.invuln > 0) && !(p.pw.star > 0)) {
-        const box = Boss.bossTouchBox(b);
+        const box = king ? King.kingTouchBox(b) : Boss.bossTouchBox(b);
         if (W.overlap(p.x + 2, p.y + 3, p.w - 4, p.h - 3, box.x, box.y, box.w, box.h) && hurtPlayer(p, b, 'boss')) return true;
       }
+    }
+
+    // คลื่นทุบพื้นของราชาฟักทอง (โดนแล้วคลื่นวิ่งต่อ ช่วงอมตะกันโดนซ้ำ)
+    for (let i = g.waves.length - 1; i >= 0; i--) {
+      const wv = g.waves[i];
+      if (King.stepWave(wv, lv, dt)) { g.waves.splice(i, 1); continue; }
+      if (p.invuln > 0 || p.pw.star > 0) continue;
+      const box = King.waveBox(wv);
+      if (W.overlap(p.x + 3, p.y + 4, p.w - 6, p.h - 4, box.x, box.y, box.w, box.h) && hurtPlayer(p, wv, 'wave')) return true;
     }
 
     // ลูกไฟของบอส / ลูกไฟผีของฟักทอง
@@ -771,11 +816,12 @@
 
   /** กระสุนผู้เล่นโดนบอส/ศัตรู/หิน คืน 'hit' ถ้าโดน */
   function shotHit(s, p) {
-    const b = g.boss;
-    if (b && !b.dead && Boss.shotHits(s, Boss.bossBox(b))) {
+    const b = g.boss, king = isKing();
+    if (b && !b.dead && Boss.shotHits(s, king ? King.kingBox(b) : Boss.bossBox(b))) {
       const evs = [];
-      Boss.hitBoss(b, s.dmg, evs);
-      for (let i = 0; i < evs.length; i++) bossEvent(evs[i], b, s);
+      if (king) King.hitKing(b, g.lv, s.dmg, evs);
+      else Boss.hitBoss(b, s.dmg, evs);
+      for (let i = 0; i < evs.length; i++) (king ? kingEvent : bossEvent)(evs[i], b, s);
       return 'hit';
     }
     for (let i = 0; i < g.enemies.length; i++) {
@@ -817,8 +863,7 @@
         Sound.sfx.bossFire();
         break;
       case 'hit':
-        Sound.sfx.bossHit();
-        spawn({ kind: 'text', text: '-' + ev.dmg, x: s.x, y: s.y - 10, vx: (Math.random() - 0.5) * 30, vy: -60, g: 0, color: '#ffffff', life: 0.6 });
+        bossHitFx(ev, s);
         if (b.hp <= b.hpMax / 2 && b.hp + ev.dmg > b.hpMax / 2) toast('บอสโกรธแล้ว! โจมตีเร็วขึ้น');
         break;
       case 'down':
@@ -827,6 +872,100 @@
         g.bossDefeated = true;
         g.fires.length = 0;
         toast('ปราบบอสได้แล้ว!');
+        break;
+    }
+  }
+
+  /** ตัวเลขดาเมจลอยขึ้นจากจุดที่กระสุนโดนบอส */
+  function bossHitFx(ev, s) {
+    Sound.sfx.bossHit();
+    spawn({ kind: 'text', text: '-' + ev.dmg, x: s.x, y: s.y - 10, vx: (Math.random() - 0.5) * 30, vy: -60, g: 0, color: '#ffffff', life: 0.6 });
+  }
+
+  // ── ราชาฟักทอง (สเตจ 4) ────────────────────────────────────────
+  function isKing() { return g.stage.bossKind === 'king'; }
+
+  /** ฟักทองที่บอสเรียกซึ่งยังไม่ตาย */
+  function minionCount() {
+    return g.enemies.filter(function (e) { return e.summoned && !e.dead; }).length;
+  }
+
+  /**
+   * ฟักทองกระโดดโผล่ข้างบอส (ev.x = กึ่งกลางตัว, ev.y = ระดับพื้น)
+   * ผู้เล่นอยู่ใกล้กว่า SUMMON_GAP: ย้ายไปอีกข้างของบอส ถ้ายังใกล้อยู่ (ผู้เล่นทับตัวบอส) ให้โผล่ห่างผู้เล่นพอดีในห้อง
+   */
+  const SUMMON_GAP = 4 * T;
+  function summonPumpkin(ev, k) {
+    const px = g.player.x + g.player.w / 2;
+    const near = function (x) { return Math.abs(x - px) < SUMMON_GAP; };
+    const e = Pumpkin.makePumpkin({ kind: 'phop', tx: 0, ty: 0 });
+    let x = ev.x;
+    if (near(x)) x = 2 * (k.x + k.w / 2) - ev.x;
+    if (near(x)) x = px + SUMMON_GAP + e.w / 2 < g.lv.w * T ? px + SUMMON_GAP : px - SUMMON_GAP;
+    e.x = x - e.w / 2;
+    e.y = ev.y - e.h;
+    e.summoned = true;
+    g.enemies.push(e);
+    burst(x, ev.y - e.h / 2, 12, ['#ff9f43', '#ffd8a8', '#7dffb0'], 130, 'circle');
+  }
+
+  /** เหตุการณ์ของราชาฟักทอง (s = กระสุนที่ยิงโดน) */
+  function kingEvent(ev, k, s) {
+    const cx = k.x + k.w / 2, cy = k.y + k.h / 2;
+    switch (ev.type) {
+      case 'wake':
+        Sound.sfx.roar();
+        g.shake = Math.max(g.shake, 8);
+        toast('ราชาฟักทองตื่นแล้ว! สลับสวิตช์เพื่อทำลายโล่');
+        syncStageMusic();
+        break;
+      case 'wind':
+        if (ev.act === 'windCall') Sound.sfx.kingLaugh();
+        else Sound.sfx.bossWind();
+        break;
+      case 'fire':
+        Sound.sfx.pumpkinFire();
+        break;
+      case 'slam':
+        Sound.sfx.kingSlam();
+        g.shake = Math.max(g.shake, 7);
+        dust(k.x, k.y + k.h, 7);
+        dust(k.x + k.w, k.y + k.h, 7);
+        break;
+      case 'summon':
+        summonPumpkin(ev, k);
+        break;
+      case 'block':
+        Sound.sfx.shieldBlock();
+        burst(s.x, s.y, 7, SWITCH_COLORS[k.shield], 140, 'star');
+        if (!k.blockTold) toast('โล่กันกระสุนไว้! สลับสีบล็อกให้ตรงกับโล่');
+        k.blockTold = true; // บอกครั้งเดียวต่อไฟต์ (เริ่มไฟต์ใหม่ = สร้างบอสใหม่)
+        break;
+      case 'shieldBreak':
+        Sound.sfx.shieldBreak();
+        g.shake = Math.max(g.shake, 6);
+        burst(cx, cy, 22, SWITCH_COLORS[ev.color], 230, 'star');
+        toast('โล่แตกแล้ว! ยิงเลย');
+        break;
+      case 'shieldUp':
+        Sound.sfx.shieldUp();
+        burst(cx, cy, 10, SWITCH_COLORS[ev.color], 120, 'star');
+        break;
+      case 'hit':
+        bossHitFx(ev, s);
+        break;
+      case 'angry':
+        Sound.sfx.roar();
+        g.shake = Math.max(g.shake, 8);
+        toast('ราชาฟักทองโกรธแล้ว!');
+        break;
+      case 'down':
+        Sound.sfx.bossDown();
+        g.shake = Math.max(g.shake, 10);
+        g.bossDefeated = true;
+        clearBossThreats();
+        toast('ปราบราชาฟักทองได้แล้ว!');
+        syncStageMusic();
         break;
     }
   }
@@ -881,11 +1020,13 @@
    * สเตจอื่นใช้ coinquest.<สเตจ>.{best|daily}.<v>.<โหมด>.<ตัวละคร>
    * โหมดปกติขึ้นเวอร์ชัน key ใหม่ (สเตจ 1: v3, สเตจอื่น: v2) ตั้งแต่เปลี่ยนเป้าหมายจากเก็บ 20 เหรียญเป็นเก็บครบทั้งฉาก
    * เพราะเวลาแบบเดิมเทียบกันไม่ได้ (key เก่ายังอยู่ใน localStorage ไม่ได้ลบ)
+   * สเตจที่มี recordVer ใช้เวอร์ชันของตัวเอง (สเตจ 4 เริ่มนับใหม่ตั้งแต่มีบอส)
    */
   function recordKeys(stage, mode, id) {
     if (stage !== 'grassland') {
       const k = 'coinquest.' + stage;
-      const v = mode === 'timed' ? '.v1.' : '.v2.';
+      const ver = CQ.getStage(stage).recordVer;
+      const v = '.' + (ver ? ver[mode] : mode === 'timed' ? 'v1' : 'v2') + '.';
       return { all: k + '.best' + v + mode + '.' + id, day: k + '.daily' + v + mode + '.' + id };
     }
     if (mode === 'timed') return { all: 'coinquest.timed.best.v1.' + id, day: 'coinquest.timed.daily.v1.' + id };
@@ -933,10 +1074,10 @@
     return parts.join(' · ');
   }
 
-  /** จำนวนเหรียญของสเตจที่วางเหรียญตายตัว (นับจากด่าน ครั้งเดียวต่อสเตจ) */
+  /** จำนวนเหรียญของสเตจที่วางเหรียญตายตัว รวมเหรียญจากบอส (นับจากด่าน ครั้งเดียวต่อสเตจ) */
   const fixedCoinCounts = {};
   function fixedCoinCount(stage) {
-    if (fixedCoinCounts[stage.id] == null) fixedCoinCounts[stage.id] = CQ.parseLevel(stage.sections).coins.length;
+    if (fixedCoinCounts[stage.id] == null) fixedCoinCounts[stage.id] = CQ.parseLevel(stage.sections).coins.length + (stage.bossCoins || 0);
     return fixedCoinCounts[stage.id];
   }
 
@@ -1211,8 +1352,10 @@
     Input.reset();
     pendingJump = false;
     acc = 0;
-    Sound.stopMusic(); // เริ่มเกมใหม่ให้เพลงเริ่มจากต้น
-    Sound.startMusic(g.stage.music);
+    // เริ่มเกมใหม่ให้เพลงเริ่มจากต้น ถ้าเปลี่ยนเป็นเพลงสังเคราะห์คนละเพลงอยู่แล้วไม่ต้องหยุดก่อน
+    // (สลับต่อกันตรงจังหวะ โน้ตของเพลงเก่าที่จองไว้จึงไม่ดังทับ)
+    if (!g.stage.song || Sound.songId === g.stage.song) Sound.stopMusic();
+    syncStageMusic();
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   }
 
@@ -1232,7 +1375,7 @@
     Input.reset();
     pendingJump = false;
     lastTime = performance.now();
-    Sound.startMusic(g.stage.music);
+    syncStageMusic();
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   }
 
@@ -1259,7 +1402,7 @@
     if (timed) {
       const all = g.collected >= g.total;
       ui.winHeading.textContent = all ? 'เก็บครบทุกเหรียญ!' : 'หมดเวลา!';
-      ui.winSub.textContent = stageLabel(g.stage) + ' · ' + g.char.name + (all ? ' · เหลือเวลา ' + fmtTime(result.left) : '') + ' · ' + deaths;
+      ui.winSub.textContent = stageLabel(g.stage) + (isKing() && g.bossDefeated ? ' · ปราบบอส' : '') + ' · ' + g.char.name + (all ? ' · เหลือเวลา ' + fmtTime(result.left) : '') + ' · ' + deaths;
       ui.winLabel.textContent = 'เหรียญที่เก็บได้';
     } else {
       ui.winHeading.textContent = 'ภารกิจสำเร็จ!';
@@ -1391,7 +1534,8 @@
     let wantTempo = 1;
     if (state === 'playing' && !g.deathAnim && g.player.pw.star > 0) wantTempo = 1.3;
     else if (state === 'playing' && g.limit && g.limit - g.time < 10) wantTempo = 1.15;
-    else if (state === 'playing' && g.boss && g.boss.state !== 'sleep' && !g.boss.dead) wantTempo = 1.12;
+    // สเตจที่มีเพลงสู้บอสของตัวเอง (bossSong) ไม่เร่งจังหวะซ้ำ
+    else if (state === 'playing' && !g.stage.bossSong && g.boss && g.boss.state !== 'sleep' && !g.boss.dead) wantTempo = 1.12;
     if (wantTempo !== tempo) { tempo = wantTempo; Sound.setTempo(tempo); }
 
     updateEffects(dt);
@@ -1416,10 +1560,14 @@
     renderer.layoutHud({ P: P, x: A.left, y: A.top, right: B.left, vw: vw, timed: !!g.limit });
   }
 
-  /** ความสูงที่ปุ่มควบคุมบนมือถือกินจากขอบล่างของ canvas (CSS px) */
+  /**
+   * ความสูงที่ปุ่มเดินและปุ่มกระโดดกินจากขอบล่างของ canvas (CSS px) ใช้คำนวณการซูม
+   * ไม่นับปุ่มยิง: มือถือแนวตั้งวางปุ่มยิงซ้อนอยู่เหนือปุ่มกระโดด ถ้านับด้วยภาพจะซูมเข้าอีกครึ่งเท่า
+   * จนราชาฟักทองตื่นนอกจอ และมุมมองจะต่างกันตามสเตจที่เลือกค้างอยู่ตอนเปิดหน้าเว็บหรือหมุนจอ
+   */
   function touchInset(r) {
     let top = r.bottom;
-    document.querySelectorAll('#touch .pad').forEach(function (el) {
+    document.querySelectorAll('#touch .pad-left, #touch .tbtn-jump').forEach(function (el) {
       const b = el.getBoundingClientRect();
       if (b.height > 0) top = Math.min(top, b.top);
     });
