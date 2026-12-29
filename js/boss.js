@@ -13,17 +13,21 @@
   const T = CQ.PHYS.T;
 
   const BOSS = {
-    W: 92, H: 72,          // ขนาดตัวบอส (px)
+    W: 124, H: 96,          // ขนาดตัวบอส (px)
     HP: 50,                // พลังชีวิตบอส
     SPEED: 36,             // ความเร็วเดิน (ตอนโกรธเร็วขึ้น 1.4 เท่า)
     RANGE: 6,              // เดินไป-กลับได้ไกลจากจุดเริ่มกี่ช่อง (ไปทางซ้าย)
     WAKE: 12 * T,          // ผู้เล่นเข้าใกล้ในระยะนี้ บอสจะตื่น
     WINDUP: 0.6,           // อ้าปากเตรียมพ่นไฟ (วินาที) ผู้เล่นมีเวลาหลบ
+    CROUCH: 0.72,
+    AIR: 0.64,
+    HEIGHT: 74,
+    STRIDE: 2 * T,
     REST: 1.8,             // พักระหว่างการโจมตี
     REST_ANGRY: 1.15,      // พักระหว่างการโจมตีเมื่อพลังชีวิตเหลือไม่ถึงครึ่ง
     FIRE_SPEED: 240,       // ไฟธรรมดา: ลูกเดียว พุ่งเข้าหาผู้เล่น
     SPREAD_SPEED: 205,     // ไฟกระจาย: 3 ลูกในความสูงต่างกัน
-    SPREAD: [-0.42, -0.16, 0.1],
+    SPREAD: [-0.42, -0.16, 0.13],
     FIRE_R: 9,
     FIRE_LIFE: 4.5
   };
@@ -52,10 +56,12 @@
       t: 0,
       rest: 1.4,               // เวลาถึงการโจมตีครั้งถัดไป
       windT: 0,                // > 0 = กำลังอ้าปากเตรียมพ่นไฟ
-      next: 'fire',            // ท่าที่จะใช้: fire | spread
+      next: 'fire',
+      air: 0, recoil: 0, land: 0,
+      floorY: (b.ty + 1) * T - BOSS.H,
       count: 0,
       walkTo: maxX,
-      walk: 0,
+      walk: 0, wakeAt: 0, rageCue: 0,
       flash: 0,
       dead: false, deadT: 0, dropped: false
     };
@@ -64,21 +70,21 @@
   function wake(b, ev) {
     if (b.state !== 'sleep') return;
     b.state = 'fight';
+    b.wakeAt = b.t;
     b.rest = 1.4;
     ev.push({ type: 'wake' });
   }
 
   function angry(b) { return b.hp <= b.hpMax / 2; }
 
-  /** ท่าโจมตีถัดไป: ปกติ ไฟธรรมดา 2 ครั้งแล้วไฟกระจาย / โกรธ สลับกัน */
   function pattern(b) {
-    const seq = angry(b) ? ['fire', 'spread'] : ['fire', 'fire', 'spread'];
+    const seq = angry(b) ? ['spread', 'slam', 'fire', 'slam'] : ['fire', 'slam', 'spread'];
     return seq[b.count % seq.length];
   }
 
   /** ตำแหน่งปากบอส */
   function mouth(b) {
-    return { x: b.x + b.w / 2 + b.face * (b.w / 2 + 6), y: b.y + b.h - 30 };
+    return { x: b.x + b.w / 2 + b.face * (b.w / 2 + 6), y: b.y + b.h - 38 };
   }
 
   function fireball(x, y, vx, vy) {
@@ -104,28 +110,63 @@
     fires.push(fireball(m.x, m.y, vx, vy));
   }
 
+  function finishAttack(b) {
+    b.count++;
+    b.rest = angry(b) ? BOSS.REST_ANGRY : BOSS.REST;
+  }
+
+  function stepLeap(b, dt, fires, ev) {
+    b.air = Math.max(0, b.air - dt);
+    const u = 1 - b.air / BOSS.AIR;
+    b.x = b.startX + (b.targetX - b.startX) * u;
+    b.y = b.floorY - 4 * BOSS.HEIGHT * u * (1 - u);
+    if (b.air > 0 || b.dead) return;
+    for (const dir of [-1, 1]) {
+      const f = fireball(b.x + b.w / 2 + dir * (b.w / 2 - 8), b.y + b.h - 12, dir * 225, 0);
+      f.r = 12;
+      f.life = 1.85;
+      fires.push(f);
+    }
+    b.land = 0.24;
+    ev.push({ type: 'slam' });
+    finishAttack(b);
+  }
+
   /**
    * เดินหน้าบอส 1 สเต็ป
-   * fires = รายการลูกไฟ (เพิ่มลูกใหม่เข้าไป)  ev = เหตุการณ์ (wake / wind / fire)
+   * fires = รายการลูกไฟ (เพิ่มลูกใหม่เข้าไป)  ev = เหตุการณ์ (wake / wind / fire / slam)
    */
   function stepBoss(b, p, dt, fires, ev) {
     b.t += dt;
     if (b.flash > 0) b.flash = Math.max(0, b.flash - dt);
-    if (b.dead) { b.deadT += dt; return; }
+    b.recoil = Math.max(0, b.recoil - dt);
+    b.land = Math.max(0, b.land - dt);
+    if (b.rageCue > 0 && !b.air && !b.windT && !b.land && !b.recoil && !b.flash)
+      b.rageCue = Math.max(0, b.rageCue - dt);
+    if (b.dead) b.deadT += dt;
+    // Finish the arc even after a lethal hit so coins drop on the floor.
+    if (b.air > 0) { stepLeap(b, dt, fires, ev); return; }
+    if (b.dead) return;
+    if (b.land > 0 || b.recoil > 0) { b.rest -= dt; return; }
     const cx = b.x + b.w / 2, pcx = p.x + p.w / 2;
     if (b.state === 'sleep') {
       if (!p.dead && Math.abs(pcx - cx) < BOSS.WAKE) wake(b, ev);
       return;
     }
-    if (Math.abs(pcx - cx) > 12) b.face = pcx < cx ? -1 : 1;
+    if (!b.windT && Math.abs(pcx - cx) > 12) b.face = pcx < cx ? -1 : 1;
     if (b.windT > 0) {
       b.windT -= dt;
       if (b.windT <= 0) {
         b.windT = 0;
+        if (b.next === 'slam') {
+          b.air = BOSS.AIR;
+          b.startX = b.x;
+          return;
+        }
+        b.recoil = 0.16;
         breathe(b, p, fires);
         ev.push({ type: 'fire', spread: b.next === 'spread' });
-        b.count++;
-        b.rest = angry(b) ? BOSS.REST_ANGRY : BOSS.REST;
+        finishAttack(b);
       }
       return;
     }
@@ -135,11 +176,12 @@
     const d = b.walkTo - b.x;
     const mv = Math.sign(d) * Math.min(Math.abs(d), spd * dt);
     b.x += mv;
-    b.walk += Math.abs(mv);
+    b.walk += mv * b.face;
     b.rest -= dt;
     if (b.rest <= 0) {
-      b.windT = BOSS.WINDUP;
       b.next = pattern(b);
+      b.windT = b.next === 'slam' ? BOSS.CROUCH : BOSS.WINDUP;
+      if (b.next === 'slam') b.targetX = Math.max(b.minX, Math.min(b.maxX, b.x + b.face * BOSS.STRIDE));
       ev.push({ type: 'wind' });
     }
   }
@@ -148,7 +190,9 @@
   function hitBoss(b, dmg, ev) {
     if (b.dead) return;
     wake(b, ev);
+    const wasAngry = angry(b);
     b.hp = Math.max(0, b.hp - dmg);
+    if (!wasAngry && angry(b)) b.rageCue = 0.42;
     b.flash = 0.12;
     if (b.hp <= 0) {
       b.dead = true;
@@ -160,8 +204,14 @@
   }
 
   /** กรอบที่กระสุนยิงโดน / กรอบที่ชนผู้เล่นแล้วเสียพลังชีวิต */
+  function crouch(b) {
+    return b.windT > 0 && b.next === 'slam' && !b.dead ? 1 - b.windT / BOSS.CROUCH : b.land / 0.24;
+  }
   function bossBox(b) { return { x: b.x + 6, y: b.y + 8, w: b.w - 12, h: b.h - 8 }; }
-  function bossTouchBox(b) { return { x: b.x + 10, y: b.y + 16, w: b.w - 20, h: b.h - 16 }; }
+  function bossTouchBox(b) {
+    const top = 16 + 16 * crouch(b);
+    return { x: b.x + 10, y: b.y + top, w: b.w - 20, h: b.h - top };
+  }
 
   // ── กระสุน (ทั้งของผู้เล่นและลูกไฟบอส) ─────────────────────────
   /** กระสุนของผู้เล่น ยิงออกจากหน้าตัวตามทิศที่หัน w = ch.shot */
@@ -236,6 +286,7 @@
     makeBoss: makeBoss,
     stepBoss: stepBoss,
     hitBoss: hitBoss,
+    crouch: crouch,
     bossBox: bossBox,
     bossTouchBox: bossTouchBox,
     mouth: mouth,
