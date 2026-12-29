@@ -939,6 +939,10 @@
       this.forestSprites.src = 'assets/forest/2026-12-06_sprites.png';
     }
     const castle = th.id === 'castle';
+    if (castle && !this.turtleArt) {
+      this.turtleArt = new Image();
+      this.turtleArt.src = 'assets/castle/2026-12-29_demon-turtle.png';
+    }
     const haunted = th.id === 'haunted';
     const W = CQ.World;
     const empty = function (x, y) { return W.tileAt(lv, x, y) === TILE.EMPTY; };
@@ -1627,133 +1631,216 @@
     ctx.restore();
   };
 
+  // 4 x 4, 256 px per frame. Foot anchor (128,240), artwork faces left.
+  const TURTLE_IDLE = [0, 1, 0, 2];
+  const TURTLE_WALK = [4, 0, 5, 0];
+  Renderer.prototype.turtleCell = function (b) {
+    if (b.dead) return b.air || b.deadT < 0.32 ? 13 : b.deadT < 0.75 ? 14 : 15;
+    if (b.state === 'sleep') return 3;
+    // Keep attack cues readable even under continuous fire.
+    if (b.air) return 9;
+    if (b.land) return 10;
+    if (b.windT) return b.next === 'slam' ? 8 : 6;
+    if (b.recoil) return 7;
+    if (b.flash > 0.025) return 11;
+    if (b.rageCue > 0) return 12;
+    const awake = b.t - b.wakeAt;
+    if (awake < 0.8) return TURTLE_IDLE[Math.floor(awake * 5)];
+    return TURTLE_WALK[Math.floor(Math.abs(b.walk) / 6) % 4];
+  };
+
+  Renderer.prototype.turtleSheet = function (angry, flash) {
+    if (!angry && !flash) return this.turtleArt;
+    const key = flash ? 'turtleFlash' : 'turtleRage';
+    if (!this.sprites[key]) {
+      const cv = document.createElement('canvas');
+      cv.width = cv.height = 1024;
+      const c = cv.getContext('2d');
+      c.drawImage(this.turtleArt, 0, 0);
+      c.globalCompositeOperation = flash ? 'source-atop' : 'overlay';
+      c.fillStyle = flash ? 'rgba(255,244,216,0.55)' : '#ff461b';
+      c.fillRect(0, 0, 1024, 1024);
+      c.globalCompositeOperation = 'destination-in';
+      c.drawImage(this.turtleArt, 0, 0);
+      this.sprites[key] = cv;
+    }
+    return this.sprites[key];
+  };
+
   /**
    * บอสเต่าปีศาจ: กระดองหนามสีม่วง หัวมีเขา ตาเรืองแสง
    * sleep = หลับ (มี Z ลอย), windT > 0 = อ้าปากมีไฟเรือง, โกรธ (พลังเหลือไม่ถึงครึ่ง) = ตัวแดงขึ้น, flash = โดนยิง
    */
   Renderer.prototype.drawBoss = function (b, time) {
     const ctx = this.ctx;
-    if (b.x + b.w + 60 < this.cx || b.x - 60 > this.cx + this.viewW) return;
-    if (b.dead && b.deadT > 1.6) return;
-    const angry = b.hp <= b.hpMax / 2;
-    const white = b.flash > 0 || (b.dead && Math.floor(b.deadT * 14) % 2 === 0);
-    const C = white ? {
-      skin: '#ffffff', skinD: '#f0e8f4', shell: '#ffffff', shellD: '#f2ecf6', rim: '#ffffff', spike: '#ffffff', horn: '#ffffff', line: '#d8cce0'
-    } : {
-      skin: angry ? '#7d6a3a' : '#6b7d3f', skinD: angry ? '#5a4a26' : '#4c5a2b',
-      shell: angry ? '#6a2a44' : '#4a2f5c', shellD: angry ? '#4a1a2e' : '#331f42',
-      rim: '#8a5a30', spike: '#ece2cc', horn: '#b8302a', line: '#1c1210'
-    };
-    let cx = b.x + b.w / 2;
-    const by = b.y + b.h;
-    if (b.dead) cx += Math.sin(time * 70) * 2;
-    ctx.save();
-    if (b.dead && b.deadT > 1.0) ctx.globalAlpha = Math.max(0, 1 - (b.deadT - 1.0) / 0.6);
-    ctx.translate(cx, by + (b.dead ? Math.max(0, b.deadT - 0.8) * 20 : 0));
-    ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    ellipse(ctx, 0, 0, 50, 6); ctx.fill();
-    ctx.scale(b.face < 0 ? -1 : 1, 1);
-    const sleep = b.state === 'sleep';
-    const ph = b.walk * 0.09;
-    const breath = sleep ? Math.sin(time * 2) * 1.5 : Math.sin(time * 4) * 0.8;
-    ctx.lineWidth = 2.2;
-    ctx.strokeStyle = C.line;
-    ctx.lineJoin = 'round';
-    // หาง
-    ctx.fillStyle = C.skinD;
-    ctx.beginPath(); ctx.moveTo(-36, -18); ctx.lineTo(-54, -10); ctx.lineTo(-36, -8); ctx.closePath(); ctx.fill(); ctx.stroke();
-    // ขา 4 ข้าง
-    [-28, -12, 12, 28].forEach(function (lx, i) {
-      const lift = sleep ? 0 : Math.max(0, Math.sin(ph + (i % 2) * Math.PI)) * 4;
-      ctx.fillStyle = i % 2 ? C.skin : C.skinD;
-      rr(ctx, lx - 7, -20 - lift, 14, 20, 4); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = C.spike;
-      for (let k = -1; k <= 1; k++) {
-        ctx.beginPath(); ctx.moveTo(lx + k * 4 - 2, -lift); ctx.lineTo(lx + k * 4, 3 - lift); ctx.lineTo(lx + k * 4 + 2, -lift); ctx.closePath(); ctx.fill();
-      }
-    });
-    ctx.translate(0, breath);
-    // กระดอง
-    ctx.fillStyle = C.rim;
-    ellipse(ctx, -4, -22, 44, 9); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = C.shell;
-    ctx.beginPath();
-    ctx.moveTo(-46, -22);
-    ctx.bezierCurveTo(-46, -78, 38, -78, 38, -22);
-    ctx.closePath(); ctx.fill(); ctx.stroke();
-    // ลายกระดองหกเหลี่ยม
-    ctx.strokeStyle = C.shellD; ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-26, -24); ctx.lineTo(-20, -44); ctx.lineTo(-4, -52); ctx.lineTo(12, -44); ctx.lineTo(18, -24);
-    ctx.moveTo(-20, -44); ctx.lineTo(-36, -40);
-    ctx.moveTo(-4, -52); ctx.lineTo(-4, -64);
-    ctx.moveTo(12, -44); ctx.lineTo(28, -40);
-    ctx.moveTo(-26, -24); ctx.lineTo(-4, -32); ctx.lineTo(18, -24);
-    ctx.stroke();
-    // หนามบนกระดอง
-    ctx.fillStyle = C.spike; ctx.strokeStyle = C.line; ctx.lineWidth = 1.6;
-    [[-34, -46, -0.6], [-18, -60, -0.25], [-2, -66, 0], [14, -60, 0.25], [28, -48, 0.6]].forEach(function (sp) {
-      ctx.save(); ctx.translate(sp[0], sp[1]); ctx.rotate(sp[2]);
-      ctx.beginPath(); ctx.moveTo(-5, 2); ctx.lineTo(0, -12); ctx.lineTo(5, 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+    if (b.x + b.w + 60 < this.cx || b.x - 60 > this.cx + this.viewW || b.deadT > 1.6) return;
+    const sleep = b.state === 'sleep', angry = b.hp <= b.hpMax / 2;
+    const slam = b.windT > 0 && b.next === 'slam' && !b.dead;
+    const charge = b.windT > 0 && !slam && !b.dead;
+    const air = b.air > 0, by = b.y + b.h, cx = b.x + b.w / 2;
+    const stride = sleep || air || b.windT || b.land || b.recoil || b.dead ? 0 : 1;
+    const ph = b.walk / 8, breath = Math.sin(b.t * (sleep ? 2 : 4));
+    const crouch = CQ.Boss.crouch(b);
+    const flash = b.flash > 0.06 || (b.dead && Math.floor(b.deadT * 12) % 2);
+    const glow = angry || slam ? '#ff5326' : '#37eac9';
+    const ink = '#190f29', gold = '#f6a638', ivory = '#fff4c8';
+    const hide = angry ? '#c74635' : '#439472', shade = angry ? '#782941' : '#205059';
+    const light = angry ? '#ff9750' : '#a3de76';
+    const shell = angry ? '#94244c' : '#633895', edge = angry ? '#f55141' : '#ac71dc';
+    const dark = angry ? '#531536' : '#362058';
+    function poly(color, points, outline = false) {
+      ctx.fillStyle = flash && outline ? '#fff6df' : color;
+      ctx.beginPath();
+      ctx.moveTo(points[0], points[1]);
+      for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
+      ctx.closePath();
+      ctx.fill();
+      if (outline) ctx.stroke();
+    }
+    function oval(color, x, y, w, h, outline = false) {
+      ctx.fillStyle = color;
+      ellipse(ctx, x, y, w, h);
+      ctx.fill();
+      if (outline) ctx.stroke();
+    }
+    function spike(x, y, angle, size) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.scale(size, size);
+      poly('#b26644', [-10,1,-7,-6,0,-21,7,-6,10,1,0,5], true);
+      poly(ivory, [-7,-3,0,-18,4,-5,0,1]);
+      poly('#fff', [-5,-5,0,-16,-1,-6]);
       ctx.restore();
-    });
-    // คอและหัว
-    const open = b.windT > 0 ? Math.min(1, (0.6 - b.windT) / 0.25) : 0;
-    const hy = sleep ? -24 : -38;
-    ctx.lineWidth = 2.2;
-    ctx.fillStyle = C.skinD;
-    rr(ctx, 26, hy - 2, 18, 22, 6); ctx.fill(); ctx.stroke();
-    // เขา
-    ctx.fillStyle = C.horn;
-    ctx.beginPath(); ctx.moveTo(38, hy - 10); ctx.quadraticCurveTo(30, hy - 30, 18, hy - 32); ctx.quadraticCurveTo(28, hy - 22, 32, hy - 6); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(48, hy - 12); ctx.quadraticCurveTo(46, hy - 30, 38, hy - 36); ctx.quadraticCurveTo(42, hy - 24, 42, hy - 8); ctx.closePath(); ctx.fill(); ctx.stroke();
-    // กรามล่าง (อ้าตอนพ่นไฟ)
+    }
     ctx.save();
-    ctx.translate(40, hy + 6);
-    ctx.rotate(open * 0.5);
-    ctx.fillStyle = C.skinD;
-    rr(ctx, -4, -2, 22, 9, 4); ctx.fill(); ctx.stroke();
-    ctx.restore();
-    if (open > 0 && !white) {
-      ctx.fillStyle = 'rgba(255,140,40,' + (0.5 + 0.3 * Math.sin(time * 40)).toFixed(3) + ')';
-      ellipse(ctx, 52, hy + 8, 6 + open * 6, 4 + open * 5); ctx.fill();
-    }
-    // หัว
-    ctx.fillStyle = C.skin;
-    ctx.beginPath();
-    ctx.moveTo(30, hy + 6);
-    ctx.bezierCurveTo(28, hy - 14, 56, hy - 16, 60, hy + 2);
-    ctx.lineTo(56, hy + 8);
-    ctx.closePath(); ctx.fill(); ctx.stroke();
-    // ฟัน
-    ctx.fillStyle = C.spike;
-    ctx.beginPath(); ctx.moveTo(48, hy + 6); ctx.lineTo(50, hy + 11); ctx.lineTo(52, hy + 6); ctx.moveTo(54, hy + 6); ctx.lineTo(55.5, hy + 10); ctx.lineTo(57, hy + 6); ctx.fill();
-    // ตา
-    if (sleep) {
-      ctx.strokeStyle = C.line; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(40, hy - 4); ctx.quadraticCurveTo(44, hy - 1, 48, hy - 4); ctx.stroke();
-    } else {
-      ctx.fillStyle = white ? '#ffffff' : '#ffe14d';
-      ellipse(ctx, 45, hy - 4, 5, 4); ctx.fill();
-      ctx.fillStyle = white ? '#ffffff' : angry ? '#ff1a1a' : '#d81b1b';
-      ellipse(ctx, 46.5, hy - 3.5, 2, 2.6); ctx.fill();
-      ctx.strokeStyle = C.line; ctx.lineWidth = 2.4;
-      ctx.beginPath(); ctx.moveTo(38, hy - 11); ctx.lineTo(51, hy - 6); ctx.stroke();
-    }
-    ctx.restore();
-    if (sleep) {
-      // Z ลอยขึ้น
-      ctx.fillStyle = 'rgba(230,220,255,0.85)';
-      ctx.font = '800 14px Kanit, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      for (let k = 0; k < 3; k++) {
-        const t = (time * 0.6 + k / 3) % 1;
-        ctx.globalAlpha = Math.sin(t * Math.PI);
-        ctx.fillText('Z', cx + b.face * 40 + t * 18 * b.face, by - 72 - t * 34);
+    ctx.translate(cx, b.floorY + b.h);
+    oval('rgba(14,6,30,0.52)', 0, 0, air ? 46 : 65, 6);
+    if (!b.dead && (slam || air)) {
+      const dx = b.targetX - b.x;
+      oval('rgba(255,70,10,0.55)', dx, -2, 75, 6);
+      for (const d of [-1,1]) {
+        const x = dx + d * (68 + (time * 40) % 18);
+        poly('#ffdd62', [x,-12,x+d*9,-7,x,-2,x+d*3,-7]);
       }
-      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+    ctx.save();
+    ctx.translate(cx + (b.dead ? Math.sin(b.deadT * 65) * 3 : 0), by);
+    ctx.scale(b.face, 1);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = ink;
+    ctx.lineJoin = 'round';
+    const art = this.turtleArt;
+    if (art && art.complete && art.naturalWidth === 1024 && art.naturalHeight === 1024) {
+      const cell = this.turtleCell(b);
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      if (b.dead) ctx.globalAlpha *= Math.min(1, (1.6 - b.deadT) / 0.6);
+      ctx.translate(-b.recoil * 24, sleep ? Math.round(breath) : 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(this.turtleSheet(angry && !b.dead, flash),
+        cell % 4 * 256, Math.floor(cell / 4) * 256, 256, 256, -72, -135, 144, 144);
+      ctx.restore();
+    } else {
+      // Preserve the procedural turtle if the asset is pending or unavailable.
+      if (b.dead) {
+        ctx.globalAlpha = Math.min(1, (1.6 - b.deadT) / 0.6);
+        ctx.scale(1, 1 - Math.min(0.74, b.deadT * b.deadT * 0.45));
+      }
+      ctx.translate(-b.recoil * 32, 0);
+      ctx.scale(1, 1 - crouch * 0.2 + (air ? 0.05 : 0));
+      // Opposite pairs of feet carry the shell, then tuck in for the leap.
+      function foot(x, side, far) {
+        const lift = air ? 10 : Math.max(0, side * Math.sin(ph)) * stride * 7;
+        ctx.save();
+        ctx.translate(x + side * Math.cos(ph) * stride * 7, -lift);
+        poly(far ? shade : hide, [-11,-28,10,-28,12,-12,17,-7,16,-1,-10,-1,-13,-9], true);
+        poly(shade, [-10,-18,8,-15,10,-12,-4,-9,-7,-2,-10,-3]);
+        if (!far) {
+          poly(light, [2,-15,9,-17,10,-11,6,-9]);
+          poly(gold, [-13,-21,11,-23,12,-17,-12,-15], true);
+          for (let j = -6; j <= 9; j += 7) poly(ivory, [j,-1,j+2,-8,j+9,-1], true);
+        }
+        ctx.restore();
+      }
+      foot(-24, 1, true); foot(41, -1, true);
+      ctx.save();
+      ctx.translate(0, (sleep ? 6 : 0) + breath * 1.5 - Math.abs(Math.sin(ph)) * stride * 3);
+      poly(shade, [-38,-31,-60,-20,-73,-25,-62,-11,-32,-11], true);
+      spike(-57,-18,-0.75,0.56);
+      oval('#c57237', -4,-28,48,17,true);
+      oval('#ffce6a', 1,-30,41,14);
+      poly(dark, [-59,-33,-55,-52,-43,-68,-22,-79,6,-80,27,-70,40,-51,43,-29,8,-21,-31,-23], true);
+      for (const [x,y,a,z] of [[-51,-49,-0.94,0.76],[-36,-68,-0.58,0.95],[-12,-76,-0.15,1.08],[13,-72,0.26,0.94],[31,-60,0.6,0.8]]) spike(x,y,a,z);
+      // Bevelled plates and an inset crystal.
+      for (const [x,y,z] of [[-39,-46,0.76],[20,-48,0.87],[-10,-52,1.16]]) {
+        ctx.save();
+        ctx.translate(x,y);
+        ctx.scale(z,z);
+        poly(shell, [-18,-9,-2,-21,15,-13,19,6,4,18,-16,10], true);
+        poly(edge, [-16,-8,-2,-19,13,-12,-2,-13,-12,-6,-14,6]);
+        poly(dark, [-13,9,3,11,14,0,17,5,4,16]);
+        poly(ink, [-8,-2,0,-12,9,-2,1,9]);
+        poly(glow, [-5,-2,0,-9,6,-2,1,5]);
+        poly(ivory, [-4,-2,0,-8,0,-2]);
+        ctx.restore();
+      }
+      poly('#c16930', [-60,-37,-25,-30,15,-31,42,-39,44,-28,14,-20,-25,-20,-59,-27], true);
+      poly('#ffe681', [-58,-35,-24,-28,15,-29,40,-36,39,-33,14,-25,-25,-24,-57,-31]);
+      ctx.restore();
+      foot(-38,-1,false); foot(23,1,false);
+      // Hinged jaw and swept horns.
+      ctx.save();
+      ctx.translate(38 - (slam || sleep ? 8 : 0), -38 + (sleep ? 15 : 0) + (charge ? 0 : breath * 2));
+      oval(shade, -2,1,17,18,true);
+      for (const [x,y] of [[11,-14],[-3,-11]]) {
+        ctx.save(); ctx.translate(x,y);
+        poly('#b82d42', [-9,4,-19,-10,-22,-29,-12,-18,3,-12,8,0], true);
+        poly('#ff8946', [-19,-24,-11,-17,1,-11,4,-6,-12,-12]);
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.translate(1,2);
+      ctx.rotate(charge ? Math.min(0.54,(CQ.Boss.BOSS.WINDUP-b.windT)*2) : b.recoil * 2);
+      poly('#e19246', [-7,-3,26,-2,25,7,18,11,-1,10], true);
+      poly(ivory, [4,5,23,3,19,8,6,8]);
+      ctx.restore();
+      poly(hide, [-13,-8,-9,-20,3,-24,15,-20,18,-13,27,-12,31,-5,28,1,4,0,-7,6,-14,2], true);
+      poly(light, [-10,-16,2,-22,13,-19,4,-17,-3,-12]);
+      poly(light, [17,-10,26,-10,29,-5,19,-6]);
+      oval(ink, 24,-7,1.7,2.2);
+      poly(ink, [-7,-15,15,-9,10,-3,1,-3,-5,-7]);
+      if (!sleep && !b.dead) {
+        poly('#ffdf51', [-3,-11,12,-8,8,-5,2,-5]);
+        oval('#b21833', 7,-8,2,3);
+        oval('#fff', 6,-9,1,1);
+      }
+      for (const x of [6,18]) poly(ivory,[x,0,x+4,7,x+7,0],true);
+      ctx.restore();
+    }
+    if (charge) {
+      const radius = 4 + 10 * (1 - b.windT / CQ.Boss.BOSS.WINDUP);
+      const m = CQ.Boss.mouth(b), x = (m.x - cx) * b.face, y = m.y - by;
+      oval('rgba(255,95,18,0.42)', x,y,radius*1.7,radius*1.7);
+      oval('#ff5825',x,y,radius,radius);
+      oval('#fffba0',x,y,radius*0.65,radius*0.65);
+      if (b.next === 'spread') for (const k of CQ.Boss.BOSS.SPREAD) oval('#ffdd72',x+32,y+k*32,3,3);
+    }
+    ctx.restore();
+    if (sleep) {
+      ctx.save();
+      ctx.font = '800 15px Kanit, system-ui, sans-serif';
+      for (let k = 0; k < 3; k++) {
+        const t = (b.t * 0.6 + k / 3) % 1;
+        ctx.globalAlpha = Math.sin(t * Math.PI);
+        ctx.fillStyle = ivory;
+        ctx.fillText('Z', cx + b.face * (54 + t * 18), by - 68 - t * 36);
+      }
+      ctx.restore();
     }
   };
+
 
   Renderer.prototype.drawEnemy = function (e, time) {
     if (e.kind === 'boar') this.drawBoar(e, time);

@@ -215,7 +215,15 @@
   function focusPoint() {
     const d = g.deathAnim;
     if (d) return { x: d.x + d.w / 2, y: Math.min(d.startY, g.lv.h * T) };
-    return { x: g.player.x + g.player.w / 2, y: g.player.y + g.player.h / 2 };
+    let x = g.player.x + g.player.w / 2;
+    const b = g.boss;
+    if (g.stage.id === 'castle' && b && b.state === 'fight' && !b.dropped && renderer.viewW < 850) {
+      // Frame both sides of the duel while keeping the player inside the screen.
+      const margin = Math.max(0, renderer.viewW / 2 - 48);
+      const offset = (b.x + b.w / 2 - x) / 2 - renderer.look;
+      x += Math.max(-margin - renderer.look, Math.min(margin - renderer.look, offset));
+    }
+    return { x: x, y: g.player.y + g.player.h / 2 };
   }
 
   // ── อนุภาค (particles) ─────────────────────────────────────────
@@ -836,6 +844,11 @@
         break;
       case 'wind':
         Sound.sfx.bossWind();
+        break;
+      case 'slam':
+        Sound.sfx.rockBreak();
+        g.shake = Math.max(g.shake, 7);
+        burst(b.x + b.w / 2, b.y + b.h - 6, 22, ['#ff6020', '#ffce42', '#fff2b0'], 230, 'circle');
         break;
       case 'fire':
         Sound.sfx.bossFire();
