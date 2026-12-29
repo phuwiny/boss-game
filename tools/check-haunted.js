@@ -575,13 +575,14 @@ t('fixedCoins กฎ 1/3: จุดเหรียญจากบอสที่
   });
 });
 
-t('สเตจ 4: ห้อง 1–6 ตรงกับ commit 9fe65bb', function () {
+t('สเตจ 4: ห้อง 1–6 ยกเว้นธงหน้าห้องบอสตรงกับ commit 9fe65bb', function () {
   const src = require('child_process').execFileSync('git', ['show', '9fe65bb:js/stage-haunted.js'], { cwd: ROOT, encoding: 'utf8' });
   const old = { CQ: { STAGES: [] } };
   old.window = old;
   vm.runInNewContext(src, old);
   const before = old.CQ.STAGES[0].sections;
   assert.strictEqual(before.length, 6);
+  before[5][13] = before[5][13].slice(0, -3) + "C..";
   same(haunted.sections.slice(0, 6), JSON.parse(JSON.stringify(before)));
 });
 // จุดแถว 9 เหนือกลางแท่น: กระโดดจากพื้นไม่ถึง ต้องขึ้นแท่นก่อน (แถว 10 กระโดดจากพื้นทะลุตำแหน่งแท่นถึง จึงจับไม่ได้ว่าแท่นหาย)
@@ -595,10 +596,11 @@ function boboPlatforms(removePlatforms) {
       }
     });
   }
-  const cp = lv.checkpoints.find(c => c.tx >= room.tx0 && c.tx <= room.tx1);
+  const cp = lv.checkpoints.find(c => c.tx === ROOM7 - 3);
+  assert.ok(cp && cp.ty === 13 && !lv.checkpoints.some(c => c.tx >= ROOM7));
   const tg = [{ tx: ROOM7 + 7, ty: 9 }, { tx: ROOM7 + 15, ty: 9 }];
   return ['purple', 'orange'].map(function (sw) {
-    return reach(CL.CQ, lv, clBobo, tg, { start: cp, sw: sw, bounds: room }).got.size;
+    return reach(CL.CQ, lv, clBobo, tg, { start: cp, sw: sw, bounds: { tx0: cp.tx, tx1: room.tx1 } }).got.size;
   });
 }
 t('สเตจ 4 ห้อง 7: Bobo ขึ้นแท่นทั้งสองได้จากเช็กพอยต์ทั้งสองสี', function () {
@@ -607,7 +609,7 @@ t('สเตจ 4 ห้อง 7: Bobo ขึ้นแท่นทั้งส�
 t('สเตจ 4 ห้อง 7: ถ้าไม่มีแท่น Bobo ไปไม่ถึงทั้งสองจุด (เทสต์จับแท่นหายได้จริง)', function () {
   same(boboPlatforms(true), [0, 0]);
 });
-// ทางลัดย้อนกลับ: Mew จากเช็กพอยต์ห้อง 7 ไปเก็บ 2 เหรียญปลายระเบียงห้อง 6
+// ทางลัดย้อนกลับ: Mew จากเช็กพอยต์หน้าห้อง 7 ไปเก็บ 2 เหรียญปลายระเบียงห้อง 6
 // เริ่มสีม่วงอย่างเดียวพอ เพราะสลับสวิตช์ในห้องได้ BFS จึงครอบคลุมสีส้มด้วย (จำลอง Mew รอบละราว 1 นาที)
 function mewBackdoor(removeWall) {
   const lv = hauntedLevel(), room7 = lv.rooms[6];
@@ -619,7 +621,7 @@ function mewBackdoor(removeWall) {
       lv.tiles[ty * lv.w + ROOM7] = CL.CQ.TILE.EMPTY;
     }
   }
-  const cp = lv.checkpoints.find(c => c.tx >= room7.tx0 && c.tx <= room7.tx1);
+  const cp = lv.checkpoints.find(c => c.tx === ROOM7 - 3);
   return reach(CL.CQ, lv, clMew, tg, { start: cp, airJumps: true, ledgeFloat: true, bounds: { tx0: 239, tx1: 266 } }).got.size;
 }
 t('สเตจ 4 ห้อง 7: Mew เก็บเหรียญปลายห้อง 6 จากด้านหลังไม่ได้', function () {

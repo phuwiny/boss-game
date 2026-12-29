@@ -55,6 +55,7 @@
     if (o.slide) osc.frequency.exponentialRampToValueAtTime(o.slide, t0 + dur);
     g.gain.setValueAtTime(0.0001, t0);
     g.gain.exponentialRampToValueAtTime(vol, t0 + (o.attack || 0.005));
+    if (o.hold) g.gain.setValueAtTime(vol, t0 + dur * o.hold);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     osc.connect(g);
     g.connect(bus);
@@ -233,7 +234,7 @@
   /** สร้างเสียงของ step ที่ i ที่เวลา t (ใช้ทั้งตอนเล่นจริงและตอน render ไฟล์) */
   function playStep(song, i, t, step, bus) {
     CQ.songStep(song, i).forEach(function (n) {
-      toneAt(t, midi(n.midi), step * n.len, { type: n.type, vol: n.vol, bus: bus });
+      toneAt(t, midi(n.midi), step * n.len, { type: n.type, vol: n.vol, bus: bus, slide: n.slide, hold: n.hold });
     });
   }
 

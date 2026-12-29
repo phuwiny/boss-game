@@ -55,7 +55,7 @@
     steps: 256,
     voices: [
       // ทำนอง: กล่องดนตรี
-      { type: 'triangle', vol: 0.12, len: 2.8, notes: [
+      { type: 'triangle', vol: 0.235, len: 2.4, hold: 0.075, notes: [
         // A
         70, _, 74, 73, 74, _, 79, _,
         75, _, _, _, _, _, _, _,
@@ -94,7 +94,7 @@
         74, _, _, _, _, _, _, _
       ] },
       // เบส: ย่องเท้าบนจังหวะ 1 และ 3
-      { type: 'triangle', vol: 0.21, len: 2.4, notes: bars(EXPLORE_PLAN.replace(/D7$/, 'D7end'), {
+      { type: 'triangle', vol: 0.165, len: 2.4, notes: bars(EXPLORE_PLAN.replace(/D7$/, 'D7end'), {
         Gm: [43, _, _, _, 50, _, _, _],
         Eb: [51, _, _, _, 46, _, _, _],
         Cm: [48, _, _, _, 43, _, _, _],
@@ -129,7 +129,7 @@
         D7_roll: [_, _, _, 66, _, _, _, 66]
       }) },
       // เสียงสะท้อนของผี: ล้อช่วง "สะดุ้ง" (5–♯4–5) ตอนทำนองหยุด
-      { type: 'sine', vol: 0.055, len: 2.4, notes: bars(
+      { type: 'sine', vol: 0.068, len: 2.4, notes: bars(
         '. Eb . D7 . . . D7  . Eb . D7 . . . Gm  . F . Bb . . . .  . Eb . D7 . . . D7end', {
           Eb: [_, _, 82, 81, 82, _, _, _],
           D7: [_, _, _, _, _, 81, 80, 81],
@@ -146,10 +146,10 @@
   const BOSS_B = 'Bb C Dm Dm Gm Eb A7 A7walk';
   const BOSS_PLAN = 'Dm Dm Eb A7 Dm Bb Gm A7walk  Dm Dm Eb A7 Dm Bb A7 Dm  ' + BOSS_B + '  Dm Dm Eb A7 Bb Gm Eb A7walk';
   const hauntedBoss = {
-    bpm: 150,
+    bpm: 174,
     steps: 256,
     voices: [
-      { type: 'square', vol: 0.052, len: 2.6, notes: [
+      { type: 'square', vol: 0.072, len: 2.6, hold: 0.075, notes: [
         // A
         74, _, _, 77, _, _, 76, _,
         81, _, _, 80, 81, _, _, _,
@@ -188,7 +188,7 @@
         81, _, 79, _, 76, _, 73, _
       ] },
       // เบสเดิน: พื้น–คู่แปด–พื้นพื้น–ห้า–คู่แปด ห้อง walk ไต่ A–C♯ ขึ้นหา D
-      { type: 'triangle', vol: 0.2, len: 0.95, notes: bars(BOSS_PLAN, {
+      { type: 'triangle', vol: 0.175, len: 1.35, notes: bars(BOSS_PLAN, {
         Dm: [38, _, 50, 38, 38, _, 45, 50],
         Eb: [39, _, 51, 39, 39, _, 46, 51],
         A7: [45, _, 57, 45, 45, _, 52, 57],
@@ -198,7 +198,7 @@
         A7walk: [45, _, 52, 45, 49, _, 45, 49]
       }) },
       // กระจายคอร์ดทุก step กลุ่ม 3+3+2 ให้เพลงพุ่งไปข้างหน้า
-      { type: 'square', vol: 0.024, len: 0.8, notes: bars(BOSS_PLAN.replace(/walk/g, ''), {
+      { type: 'square', vol: 0.032, len: 1.05, notes: bars(BOSS_PLAN.replace(/walk/g, ''), {
         Dm: [62, 65, 69, 62, 65, 69, 62, 69],
         Eb: [63, 67, 70, 63, 67, 70, 63, 70],
         A7: [61, 64, 67, 61, 64, 67, 61, 67],
@@ -216,7 +216,7 @@
         C: [_, _, 64, _, _, _, 67, _]
       }) },
       // เสียงตุบต่ำแทนกระเดื่อง ท่อน B ลงทุกจังหวะ
-      { type: 'sine', vol: 0.15, len: 0.7, notes: bars(tagPart(BOSS_PLAN, BOSS_B, '_4').replace(/walk/g, ''), {
+      { type: 'sine', vol: 0.18, len: 1.1, slide: 34, notes: bars(tagPart(BOSS_PLAN, BOSS_B, '_4').replace(/walk/g, ''), {
         Dm: [38, _, _, _, 38, _, _, _],
         Eb: [39, _, _, _, 39, _, _, _],
         A7: [33, _, _, _, 33, _, _, _],
@@ -232,13 +232,48 @@
     ]
   };
 
+  // Soft bell replies in the gaps, with a higher answer on the final repeat.
+  const chimes = hauntedExplore.voices[1].notes.map(function (note, i, bass) {
+    const beat = i % 8;
+    if (beat === 2 && i % 16 < 8) return bass[i - 2] + 36;
+    if (beat === 6 && i >= 64 && i % 16 >= 8 && bass[i - 6] !== 50) return bass[i - 2] + (i >= 192 ? 36 : 24);
+    return 0;
+  });
+  hauntedExplore.voices.push({ type: 'sine', vol: 0.062, len: 3.6, notes: chimes });
+
+  // Short brass accents in 3+3+2. Leave space in the bridge, then double the last hit.
+  const stabs = hauntedBoss.voices[1].notes.map(function (note, i, bass) {
+    const beat = i % 8;
+    if (i >= 128 && i < 192 && beat !== 0) return 0;
+    if (beat === 0 || beat === 3 || beat === 6 || (i >= 192 && beat === 7)) {
+      return bass[i - beat] + (beat === 6 ? 24 : 12);
+    }
+    return 0;
+  });
+  hauntedBoss.voices.push({ type: 'sawtooth', vol: 0.045, len: 1.5, notes: stabs });
+
+  // Syncopated kick pickups and a short, falling metallic tick on the offbeats.
+  const kick = hauntedBoss.voices[4].notes;
+  const ticks = kick.map(function (root, i) {
+    const beat = i % 8, bar = Math.floor(i / 8);
+    if ((beat === 3 && bar % 2 === 1) || (beat === 7 && (bar % 4 === 3 || bar >= 24))) {
+      kick[i] = kick[i - beat];
+    }
+    return beat % 2 || (bar % 8 === 7 && beat >= 4) ? hauntedBoss.voices[2].notes[i] + 24 : 0;
+  });
+  hauntedBoss.voices.push({ type: 'square', vol: 0.014, len: 0.32, slide: 540, notes: ticks });
+
   CQ.SONGS = { menu: menu, hauntedExplore: hauntedExplore, hauntedBoss: hauntedBoss };
 
   /** โน้ตที่เริ่มดังใน step ที่ i ของเพลง */
   CQ.songStep = function (song, i) {
     const out = [];
     song.voices.forEach(function (v) {
-      if (v.notes[i]) out.push({ midi: v.notes[i], len: v.len, type: v.type, vol: v.vol });
+      if (!v.notes[i]) return;
+      const n = { midi: v.notes[i], len: v.len, type: v.type, vol: v.vol };
+      if (v.slide) n.slide = v.slide; // end frequency in Hz
+      if (v.hold) n.hold = v.hold; // fraction of the note held at peak
+      out.push(n);
     });
     return out;
   };

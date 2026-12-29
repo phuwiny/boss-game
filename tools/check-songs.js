@@ -98,7 +98,7 @@ t('เพลงเมนูตรงกับสูตรเดิมทุก e
 t('BPM ของทั้งสามเพลง', function () {
   assert.strictEqual(SONGS.menu.bpm, 132);
   assert.strictEqual(SONGS.hauntedExplore.bpm, 84);
-  assert.strictEqual(SONGS.hauntedBoss.bpm, 150);
+  assert.strictEqual(SONGS.hauntedBoss.bpm, 174);
 });
 
 // ── สองเพลงใหม่ ──
@@ -123,7 +123,7 @@ function sounding(song, i) {
     for (let back = 0; back < v.len; back++) {
       const m = v.notes[(i - back + song.steps) % song.steps];
       // toneAt ลดเสียงแบบ exponential จาก v.vol ถึง 0.0001 ตลอดความยาวโน้ต
-      if (m) out.push({ v: vi, midi: m, back: back, vol: v.vol * Math.pow(0.0001 / v.vol, back / v.len) });
+      if (m) out.push({ v: vi, midi: m, back: back, vol: v.vol * Math.pow(0.0001 / v.vol, Math.max(0, back / v.len - (v.hold || 0)) / (1 - (v.hold || 0))) });
     }
   });
   return out;
@@ -269,7 +269,7 @@ t('startMusic() เล่นเพลงเมนู พักแล้วเล
 });
 
 t('เปลี่ยนเพลงแล้วเริ่มที่ step 0 เรียกเพลงเดิมซ้ำไม่เริ่มใหม่ และเสียงไม่ซ้อนกัน', function () {
-  const boss = SONGS.hauntedBoss, bs = 60 / 150 / 2;
+  const boss = SONGS.hauntedBoss, bs = 60 / SONGS.hauntedBoss.bpm / 2;
   const lastOld = Math.max.apply(null, log.map(function (g) { return g.t; }));
   const got = play('hauntedBoss', 1).notes.concat(play('hauntedBoss', 1).notes);
   assert.strictEqual(Sound.songId, 'hauntedBoss');
@@ -309,7 +309,7 @@ t('ชื่อเพลงที่ไม่มีจริงไม่ทำ�
 });
 
 t('stopMusic() ให้เพลงของสเตจเริ่มจากต้น ส่วนพักไว้และเพลงเมนูเล่นต่อจากเดิม', function () {
-  const bs = 60 / 150 / 2;
+  const bs = 60 / SONGS.hauntedBoss.bpm / 2;
   /** โน้ตชุดแรกที่ถูกสั่งต้องเป็น step i ของเพลงบอส */
   const firstIs = function (got, i) {
     const want = CQ.songStep(SONGS.hauntedBoss, i).map(function (e) { return freq(e.midi); });

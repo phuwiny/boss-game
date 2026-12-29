@@ -826,7 +826,7 @@ async function shieldScene(browser, tag, id) {
   await context.close();
 }
 
-/** เดินจากเช็กพอยต์ห้อง 7 ด้วยปุ่มจริง: เฟรมที่บอสตื่นต้องเห็นตัวบอสอย่างน้อยครึ่งตัว (store = สิ่งที่เบราว์เซอร์จำไว้จากครั้งก่อน) */
+/** เดินจากเช็กพอยต์หน้าห้อง 7 ด้วยปุ่มจริง: เฟรมที่บอสตื่นต้องเห็นตัวบอสอย่างน้อยครึ่งตัว (store = สิ่งที่เบราว์เซอร์จำไว้จากครั้งก่อน) */
 async function wakeScene(browser, tag, { size, store }) {
   const seen = {};
   for (const id of ['bobo', 'mew', 'aclaire']) {
@@ -1011,11 +1011,21 @@ const fresh = s => s.boss.state === 'sleep' && s.boss.hp === 46 && s.boss.shield
 async function resetScene(browser, tag) {
   const { context, page, errors } = await openFight(browser, { id: 'bobo' });
   // แตะเช็กพอยต์หน้าห้องด้วยการเดินจริง
-  await place(page, await roomX(page, 1.5));
-  await walkTo(page, await roomX(page, 4.5));
+  await place(page, await roomX(page, -4.5));
+  await walkTo(page, await roomX(page, -2.5));
   const cp = await page.evaluate(() => { const g = CQ.debug.game, c = g.lv.checkpoints; return { tx: c[c.length - 1].tx, room: g.lv.rooms[g.lv.rooms.length - 1].tx0, saved: g.respawn.tx }; });
-  check(tag + 'room 7 checkpoint is saved', cp.tx >= cp.room && cp.saved === cp.tx, cp);
+  check(tag + 'checkpoint before room 7 is saved', cp.tx === cp.room - 3 && cp.saved === cp.tx, cp);
 
+  // Simulate missing the flag on a high jump and landing beyond the doorway.
+  await page.evaluate(() => {
+    const g = CQ.debug.game;
+    g.checkpoints[g.checkpoints.length - 1].active = false;
+    g.respawn.tx = g.lv.start.tx;
+  });
+  await place(page, await roomX(page, 0.5), 12);
+  await step(page, 2);
+  check(tag + 'skipping the flag still saves the entrance', await page.evaluate(() => CQ.debug.game.respawn.tx) === cp.tx);
+  await walkTo(page, await roomX(page, 4.5));
   for (const how of ['menu', 'death']) {
     await almostDead(page);
     await setBoss(page, { hp: 20 });

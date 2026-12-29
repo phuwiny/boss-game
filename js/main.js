@@ -380,7 +380,12 @@
 
     for (let i = 0; i < g.checkpoints.length; i++) {
       const cp = g.checkpoints[i];
-      if (!cp.active && W.overlap(p.x, p.y, p.w, p.h, cp.tx * T, (cp.ty - 1) * T, T, T * 2)) activateCheckpoint(cp);
+      if (cp.active && g.respawn.tx === cp.tx) continue;
+      // Crossing the doorway also saves a jump over the flag below the gallery.
+      const entered = isKing() && i === g.checkpoints.length - 1 &&
+        p.x + p.w / 2 >= g.lv.rooms[g.lv.rooms.length - 1].tx0 * T;
+      if (cp.active && !entered) continue;
+      if (entered || W.overlap(p.x, p.y, p.w, p.h, cp.tx * T, (cp.ty - 1) * T, T, T * 2)) activateCheckpoint(cp);
     }
   }
 

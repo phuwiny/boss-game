@@ -250,6 +250,12 @@ const fixedTargets = function (lv) {
     .concat(bossTargets(lv));
 };
 
+function roomCheckpoint(lv, room) {
+  const inside = lv.checkpoints.find(inRoom(room));
+  if (inside || !lv.boss || !inRoom(room)(lv.boss)) return inside;
+  return lv.checkpoints.find(c => c.tx === room.tx0 - 3);
+}
+
 /**
  * งานจำลองของกฎ 1 และกฎ 3 (ลำดับเดียวกับที่พิมพ์ผลเสมอ)
  *   กฎ 1: ทุกเหรียญ/ไอเทมเข้าถึงได้จากจุดเริ่ม สถานะม่วง
@@ -264,7 +270,7 @@ function planFixedReach(lv, label, chars) {
       chars.forEach(function (ch) { jobs.push({ kind: 'fixed3', charId: ch.id, room: 0, sw: 'purple', weight: weight }); });
       return;
     }
-    if (!lv.checkpoints.filter(inRoom(room))[0]) {
+    if (!roomCheckpoint(lv, room)) {
       jobs.push({ kind: 'fail', msg: label + ': ห้อง ' + k + ' (คอลัมน์ ' + room.tx0 + '-' + room.tx1 + ') ไม่มีเช็กพอยต์ C', weight: 0 });
       return;
     }
@@ -298,7 +304,7 @@ function mewShortcutRoom(lv, k, out) {
   const colorless = !lv.switches.length && !lv.tiles.some(function (t) { return t === CQ.TILE.PURPLE || t === CQ.TILE.ORANGE; });
   const SW_STATES = colorless ? ['purple'] : ['purple', 'orange'];
   const room = lv.rooms[k];
-  const from = k === 0 ? lv.start : lv.checkpoints.filter(inRoom(room))[0];
+  const from = k === 0 ? lv.start : roomCheckpoint(lv, room);
   if (!from) return;
   const coins = lv.coins.filter(inRoom(room)).map(function (c) { return { tx: c.tx, ty: c.ty }; });
   if (!coins.length) return;
@@ -359,8 +365,8 @@ function runJob(job, ctx, out) {
       if (job.room === 0) {
         checkReach(lv, ch, tg, label + ' ห้อง 0 จากจุดเริ่ม (' + SW_NAME.purple + ')', { sw: 'purple', bounds: room }, out);
       } else {
-        const cp = lv.checkpoints.filter(inRoom(room))[0];
-        checkReach(lv, ch, tg, label + ' ห้อง ' + job.room + ' จากเช็กพอยต์ (' + SW_NAME[job.sw] + ')', { start: cp, sw: job.sw, bounds: room }, out);
+        const cp = roomCheckpoint(lv, room);
+        checkReach(lv, ch, tg, label + ' ห้อง ' + job.room + ' จากเช็กพอยต์ (' + SW_NAME[job.sw] + ')', { start: cp, sw: job.sw, bounds: { tx0: Math.min(cp.tx, room.tx0), tx1: room.tx1 } }, out);
       }
       break;
     }
