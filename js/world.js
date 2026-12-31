@@ -61,7 +61,8 @@
   }
 
   function isOneWay(lv, tx, ty) {
-    return tileAt(lv, tx, ty) === TILE.ONEWAY;
+    const t = tileAt(lv, tx, ty);
+    return t === TILE.ONEWAY || t === TILE.CLOUD;
   }
 
   function overlap(ax, ay, aw, ah, bx, by, bw, bh) {

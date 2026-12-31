@@ -475,18 +475,23 @@ function toastSources() {
   }
   const items = src.match(/const ITEM_INFO = \{[\s\S]*?\n  \};/)[0];
   const label = src.match(/function stageLabel\(stage\) \{[\s\S]*?\n  \}/)[0];
-  return { exprs, items, label };
+  const secretPlace = src.match(/const SECRET_PLACE = \{[^}]*\};/)[0]; // ข้อความเหรียญลับสเตจ 1
+  return { exprs, items, label, secretPlace };
 }
 
 /** ในหน้าเว็บ: ประเมินทุกนิพจน์กับค่าที่ยาวที่สุดที่เกมใช้ได้ (ตัวแปรที่ไม่รู้จัก = โยน error ให้เทสต์ FAIL) */
 function allMessages(s) {
   const out = new Set();
-  const fns = s.exprs.map(e => new Function('g', 'p', 'P', 'n', 'left', 'info', 'stageLabel', 'ITEM_INFO', 'return (' + e + ');'));
+  const fns = s.exprs.map(e => new Function('g', 'p', 'P', 'n', 'left', 'info', 'stageLabel', 'ITEM_INFO', 'SECRET_PLACE', 'e', 'return (' + e + ');'));
   const stageLabel = new Function(s.label + '; return stageLabel;')();
   const items = new Function(s.items + ' return ITEM_INFO;')();
+  const places = new Function(s.secretPlace + ' return SECRET_PLACE;')();
   for (const stage of CQ.STAGES) for (const char of CQ.CHARACTERS) for (const mode of ['normal', 'timed']) for (const info of Object.values(items)) {
     const g = { stage, char, mode, collected: 80, goal: 80 };
-    for (const fn of fns) out.add(fn(g, { hp: 5, hpMax: 5 }, CQ.PHYS, 5, 40, info, stageLabel, items));
+    for (const zone of Object.keys(places)) {
+      const e = { coin: { zone }, zoneDone: 5, zoneTotal: 5 };
+      for (const fn of fns) out.add(fn(g, { hp: 5, hpMax: 5 }, CQ.PHYS, 5, 40, info, stageLabel, items, places, e));
+    }
   }
   return [...out];
 }
@@ -531,7 +536,7 @@ async function toasts(browser) {
     await page.locator('#btn-normal').click();
     await page.evaluate(() => window.__step(30));
     const msgs = await page.evaluate(allMessages, src);
-    check(tag + ' collected the messages from js/main.js', src.exprs.length >= 20 && msgs.includes(MSG.wake), { calls: src.exprs.length, messages: msgs.length });
+    check(tag + ' collected the messages from js/main.js', src.exprs.length >= 20 && msgs.includes(MSG.wake) && msgs.includes('เหรียญลับบนฟ้าครบ 5/5!'), { calls: src.exprs.length, messages: msgs.length });
     for (const fallback of [false, true]) {
       // รอบสอง = เบราว์เซอร์ที่ไม่รู้จัก text-wrap: balance
       if (fallback) await page.addStyleTag({ content: '#toast { text-wrap: wrap !important; }' });
